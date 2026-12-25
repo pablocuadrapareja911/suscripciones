@@ -1,0 +1,734 @@
+import { useEffect, useState } from "react";
+import { convertCents } from "../engine";
+import { sumOccurrences } from "../engine";
+import type { Sub, Settings, Currency, PriceChange, AlertItem } from "../types";
+import { COLORS, CATEGORY_COLORS, CYCLE_SHORT } from "../catalog";
+import { FIELDS, annualDeltaVsStart, currentAmount, fmtFor, getRates, isPayerMe, originalAmount, startOfDay, daysInMonth, diffDays, parseDateKey, personalAmount, monthlyEquivalent, occurrencesBetween, relativeDay, shortDate, monthName, parseAmount } from "../lib";
+import { downloadAllIcs } from "../alerts";
+import { ShareSummary } from "./ShareSummary";
+import { SubIcon, SectionTitle } from "../ui";
+
+export function Breakdown({ title, rows, fmt }: {
+  title: string;
+  rows: { label: string; cents: number; color: string; count: number }[];
+  fmt: (n: number) => string;
+}) {
+  const total = rows.reduce((s, r) => s + r.cents, 0);
+  return (
+    <section aria-label={title} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+      <h3 className="font-extrabold">{title}</h3>
+      {rows.length === 0 ? (
+        <p className="mt-2 text-sm text-[var(--dim)]">Sin datos todavía.</p>
+      ) : (
+        <ul className="mt-4 space-y-3.5">
+          {rows.map((row, idx) => {
+            const pct = total > 0 ? Math.round((row.cents / total) * 100) : 0;
+            return (
+              <li key={row.label}>
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="flex min-w-0 items-center gap-2 font-semibold">
+                    <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: row.color }} />
+                    <span className="truncate">{row.label}</span>
+                    <span className="shrink-0 text-xs font-medium text-[var(--dim)]">{row.count} {row.count === 1 ? "servicio" : "servicios"}</span>
+                  </span>
+                  <span className="shrink-0"><strong>{fmt(Math.round(row.cents))}</strong> <span className="text-[var(--dim)]">· {pct}%</span></span>
+                </div>
+                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                  <div className="h-full rounded-full transition-all duration-700 ease-out"
+                    style={{ width: `${Math.max(3, pct)}%`, background: row.color, transitionDelay: `${idx * 70}ms` }} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function AnalysisSection({ subs, active, inactive, alerts, today, settings, currency, fmt, priceChanges, onOpen, onAdd, onSaveSettings, savingSettings, onFlash, onMarkUsed }: {
+  subs: Sub[]; active: Sub[]; inactive: Sub[]; alerts: AlertItem[]; today: Date;
+  settings: Settings; currency: Currency; fmt: (n: number) => string;
+  priceChanges: PriceChange[];
+  onOpen: (sub: Sub) => void; onAdd: () => void;
+  onSaveSettings: (s: Settings) => void; savingSettings: boolean;
+  onFlash: (msg: string) => void; onMarkUsed: (sub: Sub) => void;
+}) {
+  const [selectedMonth, setSelectedMonth] = useState(0);
+  const [budgetInput, setBudgetInput] = useState(
+    settings.budgetCents !== null ? (settings.budgetCents / 100).toFixed(2).replace(".", ",") : "",
+  );
+  const [budgetError, setBudgetError] = useState("");
+  const [pendingCurrency, setPendingCurrency] = useState<Currency | null>(null);
+  const [paydayInput, setPaydayInput] = useState(settings.paydayDay ? String(settings.paydayDay) : "");
+  const [emailInput, setEmailInput] = useState(settings.email);
+  const [usdRateInput, setUsdRateInput] = useState((settings.usdRateMilli / 1000).toFixed(3).replace(".", ","));
+  const [gbpRateInput, setGbpRateInput] = useState((settings.gbpRateMilli / 1000).toFixed(3).replace(".", ","));
+  useEffect(() => { setPaydayInput(settings.paydayDay ? String(settings.paydayDay) : ""); }, [settings.paydayDay]);
+  useEffect(() => { setEmailInput(settings.email); }, [settings.email]);
+  useEffect(() => {
+    setBudgetInput(settings.budgetCents !== null ? (settings.budgetCents / 100).toFixed(2).replace(".", ",") : "");
+  }, [settings.budgetCents]);
+
+  const monthlyEq = active.reduce((s, x) => s + monthlyEquivalent(x), 0);
+  const pausedSaving = inactive.reduce((s, x) => s + monthlyEquivalent(x), 0);
+  const forecast = Array.from({ length: 12 }, (_, i) => {
+    const base = new Date(today.getFullYear(), today.getMonth() + i, 1);
+    const end = new Date(base.getFullYear(), base.getMonth() + 1, 0);
+    const occ = occurrencesBetween(subs, base, end);
+    return {
+      y: base.getFullYear(), m: base.getMonth(),
+      label: base.toLocaleDateString("es-ES", { month: "short" }).replace(".", ""),
+      cents: sumOccurrences(occ),
+      count: occ.filter((o) => o.recordStatus !== "skipped" && o.recordStatus !== "failed").length,
+    };
+  });
+  const forecastTotal = forecast.reduce((s, x) => s + x.cents, 0);
+  const maxForecast = Math.max(1, ...forecast.map((x) => x.cents));
+  const selected = forecast[selectedMonth] ?? forecast[0];
+
+  const byCategory = (() => {
+    const map = new Map<string, { cents: number; count: number }>();
+    for (const sub of active) {
+      const cur = map.get(sub.category) ?? { cents: 0, count: 0 };
+      map.set(sub.category, { cents: cur.cents + monthlyEquivalent(sub), count: cur.count + 1 });
+    }
+    return [...map.entries()]
+      .map(([label, v]) => ({ label, cents: v.cents, count: v.count, color: CATEGORY_COLORS[label] ?? "#8e8e9a" }))
+      .sort((a, b) => b.cents - a.cents);
+  })();
+  const byPayment = (() => {
+    const map = new Map<string, { cents: number; count: number }>();
+    for (const sub of active) {
+      const label = sub.paymentMethod.trim() || "Sin método indicado";
+      const cur = map.get(label) ?? { cents: 0, count: 0 };
+      map.set(label, { cents: cur.cents + monthlyEquivalent(sub), count: cur.count + 1 });
+    }
+    return [...map.entries()]
+      .map(([label, v], i) => ({ label, cents: v.cents, count: v.count, color: COLORS[i % COLORS.length] ?? "#0a84ff" }))
+      .sort((a, b) => b.cents - a.cents);
+  })();
+  const top = [...active].sort((a, b) => monthlyEquivalent(b) - monthlyEquivalent(a)).slice(0, 5);
+  const bigRenewals = occurrencesBetween(active, today, new Date(today.getFullYear(), today.getMonth(), today.getDate() + 90))
+    .filter((o) => o.amountCents >= 5000);
+  const shared = active.filter((s) => s.splitCount > 1);
+  const budget = settings.budgetCents;
+  const budgetPct = budget && budget > 0 ? Math.round((monthlyEq / budget) * 100) : null;
+
+  // Hasta la próxima nómina
+  const nextPayday = (() => {
+    if (!settings.paydayDay) return null;
+    const dimNow = daysInMonth(today.getFullYear(), today.getMonth());
+    const thisMonth = new Date(today.getFullYear(), today.getMonth(), Math.min(settings.paydayDay, dimNow));
+    if (thisMonth > startOfDay(today)) return thisMonth;
+    const next = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    return new Date(next.getFullYear(), next.getMonth(), Math.min(settings.paydayDay, daysInMonth(next.getFullYear(), next.getMonth())));
+  })();
+  const untilPayday = nextPayday
+    ? occurrencesBetween(subs, today, new Date(nextPayday.getFullYear(), nextPayday.getMonth(), nextPayday.getDate() - 1))
+    : [];
+  const untilPaydayTotal = sumOccurrences(untilPayday);
+
+  // Hogar compartido: quién debe a quién este mes (media mensual)
+  const household = (() => {
+    const owesMe = new Map<string, number>();
+    const iOwe = new Map<string, number>();
+    for (const sub of active) {
+      if (sub.splitCount <= 1) continue;
+      const totalMonthly = monthlyEquivalent({ ...sub, myShareCents: null, splitCount: 1 });
+      const myMonthly = monthlyEquivalent(sub);
+      const payer = sub.payerName.trim();
+      const others = sub.sharedWith.split(",").map((x) => x.trim()).filter(Boolean);
+      const isMe = isPayerMe(payer);
+      if (isMe) {
+        const rest = totalMonthly - myMonthly;
+        const names = others.length > 0 ? others : ["Los demás"];
+        for (const name of names) owesMe.set(name, (owesMe.get(name) ?? 0) + rest / names.length);
+      } else {
+        iOwe.set(payer, (iOwe.get(payer) ?? 0) + myMonthly);
+      }
+    }
+    return { owesMe: [...owesMe.entries()], iOwe: [...iOwe.entries()] };
+  })();
+
+  // Revisión «¿merece la pena?»: sin uso, duplicadas/parecidas y las más caras.
+  const reviewCandidates = (() => {
+    const out: { sub: Sub; reasons: string[]; savingMonthly: number; lastUsedDays: number | null }[] = [];
+    const byCat = new Map<string, Sub[]>();
+    for (const sub of active) byCat.set(sub.category, [...(byCat.get(sub.category) ?? []), sub]);
+    const annualRank = [...active].sort((a, b) => monthlyEquivalent(b) - monthlyEquivalent(a));
+    for (const sub of active) {
+      const reasons: string[] = [];
+      const lastUsed = parseDateKey(sub.lastUsedOn);
+      const lastUsedDays = lastUsed ? diffDays(today, lastUsed) : null;
+      if (lastUsedDays === null) {
+        reasons.push("nunca has marcado que la uses");
+      } else if (lastUsedDays >= 90) {
+        reasons.push(`sin marcar uso desde hace ${Math.floor(lastUsedDays / 30)} meses`);
+      } else if (lastUsedDays >= 45) {
+        reasons.push(`sin marcar uso desde hace ${lastUsedDays} días`);
+      }
+      const sameCat = (byCat.get(sub.category) ?? []).filter((x) => x.id !== sub.id);
+      if (sameCat.length >= 1 && ["Streaming", "Música", "Juegos", "Software", "Nube", "Salud"].includes(sub.category)) {
+        reasons.push(`parecida a ${sameCat.slice(0, 2).map((x) => x.name).join(" y ")} (${sub.category})`);
+      }
+      if (annualRank.indexOf(sub) < 3 && monthlyEquivalent(sub) >= 1000) {
+        reasons.push("de las más caras al año");
+      }
+      const trial = parseDateKey(sub.trialEndsOn);
+      if (trial && trial >= startOfDay(today)) reasons.push("aún estás en prueba gratuita");
+      const rise = priceChanges.find((x) => x.subscriptionId === sub.id
+        && x.newCents > x.oldCents && (parseDateKey(x.effectiveDate) ?? today) >= startOfDay(today));
+      if (rise) reasons.push("va a subir de precio");
+      // Solo es candidata si hay una señal de verdad, no solo por ser cara.
+      const strong = reasons.some((r) => !r.startsWith("de las más caras") && !r.startsWith("parecida"));
+      const urgent = reasons.some((r) => r.includes("prueba gratuita") || r.includes("subir de precio"));
+      const usedRecently = lastUsedDays !== null && lastUsedDays <= 7;
+      if ((strong || reasons.length >= 2) && (!usedRecently || urgent)) {
+        out.push({ sub, reasons, savingMonthly: monthlyEquivalent(sub), lastUsedDays });
+      }
+    }
+    return out.sort((a, b) =>
+      (b.lastUsedDays ?? 9999) - (a.lastUsedDays ?? 9999) || b.savingMonthly - a.savingMonthly,
+    ).slice(0, 8);
+  })();
+  const reviewPotentialYearly = reviewCandidates.reduce((s, x) => s + x.savingMonthly * 12, 0);
+  const neverUsed = active.filter((s) => !s.lastUsedOn).length;
+
+  // Comparador mensual contra anual
+  const annualCompare = active
+    .filter((sub) => sub.cycle === "monthly" && sub.annualPriceCents !== null && sub.annualPriceCents > 0)
+    .map((sub) => {
+      const yearlyMonthly = personalAmount(sub) * 12;
+      const annualShare = Math.round(convertCents(sub.annualPriceCents ?? 0, sub.currency, getRates()) / Math.max(1, sub.splitCount));
+      return { sub, yearlyMonthly, annualShare, saving: yearlyMonthly - annualShare };
+    })
+    .sort((a, b) => b.saving - a.saving);
+
+  // Lo que han subido (o bajado) los precios desde que empezaste cada una.
+  const priceRises = active
+    .map((sub) => ({
+      sub,
+      deltaYear: annualDeltaVsStart(sub),
+      original: originalAmount(sub),
+      changes: priceChanges.filter((x) => x.subscriptionId === sub.id).length,
+    }))
+    .filter((x) => x.changes > 0 && x.deltaYear !== 0)
+    .sort((a, b) => b.deltaYear - a.deltaYear);
+  const priceRisesTotalYear = priceRises.reduce((s, x) => s + x.deltaYear, 0);
+
+  const saveBudget = () => {
+    if (!budgetInput.trim()) {
+      setBudgetError("");
+      onSaveSettings({ ...settings, budgetCents: null });
+      return;
+    }
+    const cents = parseAmount(budgetInput);
+    if (Number.isNaN(cents) || cents <= 0) {
+      setBudgetError("Pon un presupuesto mayor que 0, por ejemplo 60.");
+      return;
+    }
+    setBudgetError("");
+    onSaveSettings({ ...settings, budgetCents: cents });
+  };
+
+  if (subs.length === 0) {
+    return (
+      <div key="analysis-empty" className="anim-tab">
+        <h1 className="px-1 pt-2 text-3xl font-extrabold tracking-tight">Análisis</h1>
+        <section className="mt-5 rounded-[28px] bg-[var(--surface)] p-6 text-center shadow-sm">
+          <h2 className="text-xl font-extrabold">Todavía no hay nada que analizar</h2>
+          <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--dim)]">Añade tu primera suscripción y aquí verás la previsión de 12 meses, el gasto por categoría y tu presupuesto.</p>
+          <button type="button" onClick={onAdd} className="spring mt-5 rounded-full bg-[var(--accent)] px-5 py-2.5 font-bold text-white">Añadir suscripción</button>
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div key="analysis" className="anim-tab space-y-4">
+      <header className="px-1 pt-2">
+        <h1 className="text-3xl font-extrabold tracking-tight">Análisis</h1>
+        <p className="mt-1 text-sm text-[var(--dim)]">Tu gasto real, la previsión y dónde puedes ahorrar.</p>
+      </header>
+
+      <section aria-label="Indicadores" className="grid grid-cols-2 gap-3">
+        {[
+          { label: "Media mensual", value: fmt(Math.round(monthlyEq)), detail: `${active.length} activas`, color: "#0a84ff" },
+          { label: "Previsión 12 meses", value: fmt(forecastTotal), detail: "12 meses completos desde este mes", color: "#bf5af2" },
+          { label: "Coste anual estimado", value: fmt(Math.round(monthlyEq * 12)), detail: "media mensual × 12", color: "#ff9f0a" },
+          { label: "Ahorro pausadas", value: `${fmt(Math.round(pausedSaving))}/mes`, detail: `${inactive.length} sin cobrar`, color: "#30d158" },
+        ].map((kpi, idx) => (
+          <article key={kpi.label} className="anim-rise card-lift rounded-[26px] bg-[var(--surface)] p-4 shadow-sm" style={{ animationDelay: `${idx * 70}ms` }}>
+            <span aria-hidden className="block h-1.5 w-9 rounded-full" style={{ background: kpi.color }} />
+            <span className="mt-3 block truncate text-2xl font-extrabold tracking-tight">{kpi.value}</span>
+            <span className="block text-sm font-semibold">{kpi.label}</span>
+            <span className="block text-xs text-[var(--dim)]">{kpi.detail}</span>
+          </article>
+        ))}
+      </section>
+
+      <section aria-label="Qué significa cada cifra" className="rounded-[28px] bg-[var(--surface)] p-5 text-sm leading-relaxed shadow-sm">
+        <h2 className="font-extrabold">¿Cuál es la cifra de verdad?</h2>
+        <ul className="mt-2 space-y-1.5 text-[var(--dim)]">
+          <li><strong className="text-[var(--text)]">Previsión 12 meses</strong> suma 12 meses naturales completos empezando por este mes entero (incluido lo ya cobrado): es el dinero real que saldrá si no cambias nada.</li>
+          <li><strong className="text-[var(--text)]">Media mensual</strong> reparte cobros anuales y trimestrales entre los meses: sirve para comparar y para el presupuesto, no es lo que pagas cada mes.</li>
+          <li><strong className="text-[var(--text)]">Coste anual estimado</strong> es la media mensual × 12, una estimación.</li>
+          <li>En Inicio, la cifra grande es lo que <strong className="text-[var(--text)]">queda por cobrar</strong> este mes.</li>
+        </ul>
+      </section>
+
+      {alerts.length > 0 && (
+        <section aria-label="Avisos" className="rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
+          <h2 className="text-lg font-extrabold">Avisos ({alerts.length})</h2>
+          <p className="mt-1 text-xs text-white/50">Solo se ven al abrir la app. Para un aviso en el móvil, abre la ficha y añade el recordatorio a tu calendario.</p>
+          <ul className="mt-3 space-y-1">
+            {alerts.map((alert) => (
+              <li key={alert.id}>
+                <button type="button" onClick={() => onOpen(alert.sub)} className="spring flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left hover:bg-white/8"
+                  aria-label={`Ver ficha de ${alert.sub.name}: ${alert.title}`}>
+                  <SubIcon sub={alert.sub} size={36} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold leading-snug">{alert.title}</span>
+                    <span className="block text-xs leading-snug text-white/55">{alert.detail}</span>
+                  </span>
+                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${alert.tone === "red" ? "bg-[#ff375f]" : alert.tone === "amber" ? "bg-[#ff9f0a]" : alert.tone === "green" ? "bg-[#30d158]" : "bg-[#64d2ff]"}`} aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section aria-label="Previsión de los próximos 12 meses" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="font-extrabold">Previsión 12 meses</h2>
+          <span className="text-sm font-bold text-[var(--accent)]">{fmt(forecastTotal)}</span>
+        </div>
+        {selected && (
+          <p className="mt-1 text-sm text-[var(--dim)]" role="status">
+            <strong className="text-[var(--text)]">{monthName(selected.y, selected.m)}</strong>: {fmt(selected.cents)} en {selected.count} {selected.count === 1 ? "cobro" : "cobros"}
+            {selectedMonth === 0 ? " (mes completo, incluido lo ya cobrado)" : ""}
+          </p>
+        )}
+        <div className="mt-5 flex h-40 items-end gap-1.5 sm:gap-2.5" role="group" aria-label="Gráfica mensual de previsión">
+          {forecast.map((month, idx) => (
+            <button key={`${month.y}-${month.m}`} type="button" onClick={() => setSelectedMonth(idx)}
+              aria-label={`${monthName(month.y, month.m)}: ${fmt(month.cents)}, ${month.count} cobros`}
+              aria-pressed={selectedMonth === idx}
+              className="spring flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5">
+              <span className={`text-[10px] font-bold ${selectedMonth === idx ? "text-[var(--accent)]" : "text-[var(--dim)]"}`}>
+                {month.cents > 0 ? fmt(month.cents).replace(/\s/g, "") : ""}
+              </span>
+              <span aria-hidden className={`anim-bar w-full max-w-9 rounded-t-xl ${selectedMonth === idx ? "bg-gradient-to-t from-[#0a84ff] to-[#64d2ff]" : "bg-[var(--surface-2)]"}`}
+                style={{ height: `${Math.max(4, (month.cents / maxForecast) * 72)}%`, animationDelay: `${idx * 45}ms` }} />
+              <span className={`text-[11px] font-semibold capitalize ${selectedMonth === idx ? "text-[var(--text)]" : "text-[var(--dim)]"}`}>{month.label}</span>
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-center text-xs text-[var(--dim)]">Toca una barra para ver el detalle del mes</p>
+      </section>
+
+      <section aria-label="Presupuesto mensual" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="font-extrabold">Presupuesto mensual</h2>
+          {budgetPct !== null && (
+            <span className={`rounded-full px-2.5 py-1 text-xs font-black ${budgetPct >= 100 ? "bg-[#ff375f]/14 text-[#ff375f]" : budgetPct >= 80 ? "bg-[#ff9f0a]/16 text-[#b25e00]" : "bg-[#30d158]/14 text-[#137a37]"}`}>
+              {budgetPct}% usado
+            </span>
+          )}
+        </div>
+        {budget !== null && budget > 0 ? (
+          <>
+            <p className="mt-2 text-sm text-[var(--dim)]">
+              Media de <strong className="text-[var(--text)]">{fmt(Math.round(monthlyEq))}</strong> sobre <strong className="text-[var(--text)]">{fmt(budget)}</strong>
+              {monthlyEq <= budget
+                ? <> · te quedan <strong className="text-[#137a37]">{fmt(Math.round(budget - monthlyEq))}</strong> de margen</>
+                : <> · te pasas <strong className="text-[#ff375f]">{fmt(Math.round(monthlyEq - budget))}</strong></>}
+            </p>
+            <div className="mt-3 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]" role="progressbar" aria-valuenow={Math.min(100, budgetPct ?? 0)} aria-valuemin={0} aria-valuemax={100} aria-label="Presupuesto mensual usado">
+              <div className={`h-full rounded-full transition-all duration-700 ${(budgetPct ?? 0) >= 100 ? "bg-[#ff375f]" : (budgetPct ?? 0) >= 80 ? "bg-[#ff9f0a]" : "bg-gradient-to-r from-[#30d158] to-[#64d2ff]"}`}
+                style={{ width: `${Math.min(100, budgetPct ?? 0)}%` }} />
+            </div>
+          </>
+        ) : (
+          <p className="mt-2 text-sm text-[var(--dim)]">Fija un límite y la app te avisará visualmente cuando tu media mensual se acerque o lo supere.</p>
+        )}
+        <div className="mt-4 flex gap-2">
+          <div className="flex-1">
+            <label htmlFor="budget" className="sr-only">Presupuesto mensual</label>
+            <input id="budget" inputMode="decimal" value={budgetInput} onChange={(e) => setBudgetInput(e.target.value)}
+              placeholder="60" className="w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
+          </div>
+          <button type="button" onClick={saveBudget} disabled={savingSettings}
+            className="spring rounded-2xl bg-[var(--accent)] px-5 font-bold text-white disabled:opacity-50">
+            {savingSettings ? "Guardando…" : budgetInput.trim() ? "Guardar" : "Quitar"}
+          </button>
+        </div>
+        {budgetError && <p role="alert" className="mt-2 text-sm font-semibold text-[#ff375f]">{budgetError}</p>}
+        <div className="mt-5">
+          <span className="mb-1.5 block text-sm font-semibold text-[var(--dim)]">Moneda</span>
+          <div className="grid grid-cols-3 gap-1 rounded-2xl bg-[var(--surface-2)] p-1" role="group" aria-label="Moneda">
+            {(["EUR", "USD", "GBP"] as Currency[]).map((c) => (
+              <button key={c} type="button" aria-pressed={currency === c}
+                onClick={() => { if (c !== currency) setPendingCurrency(c); }}
+                className={`spring rounded-xl py-2.5 font-bold ${currency === c ? "bg-[var(--surface)] shadow" : "text-[var(--dim)]"}`}>
+                {c === "EUR" ? "€ EUR" : c === "USD" ? "$ USD" : "£ GBP"}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+            Es tu <strong>moneda principal</strong>: cada suscripción puede estar en otra moneda y los totales se convierten con los tipos de cambio de abajo.
+          </p>
+          {pendingCurrency && (
+            <div className="anim-rise mt-3 rounded-2xl bg-[#ff9f0a]/14 p-4" role="alert">
+              <p className="text-sm font-semibold">
+                ¿Cambiar tu moneda principal a {pendingCurrency}? Los importes guardados no cambian; los totales se convertirán con los tipos de cambio.
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button type="button" className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white"
+                  onClick={() => { onSaveSettings({ ...settings, currency: pendingCurrency }); setPendingCurrency(null); }}>
+                  Sí, cambiar moneda principal
+                </button>
+                <button type="button" className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold" onClick={() => setPendingCurrency(null)}>
+                  Mejor no
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Breakdown title="Gasto por categoría / mes" rows={byCategory} fmt={fmt} />
+        <Breakdown title="Gasto por método de pago / mes" rows={byPayment} fmt={fmt} />
+      </div>
+
+      <section aria-label="Servicios más caros" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="font-extrabold">Los que más pesan cada mes</h2>
+        <ul className="mt-3 space-y-1">
+          {top.map((sub, idx) => (
+            <li key={sub.id}>
+              <button type="button" onClick={() => onOpen(sub)} className="spring flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left hover:bg-[var(--surface-2)]"
+                aria-label={`Ver ficha de ${sub.name}, ${fmt(Math.round(monthlyEquivalent(sub)))} al mes`}>
+                <span className="w-5 text-center text-sm font-black text-[var(--dim)]">{idx + 1}</span>
+                <SubIcon sub={sub} size={36} delay={idx * 60} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold">{sub.name}</span>
+                  <span className="block text-xs text-[var(--dim)]">{sub.category} · {fmt(personalAmount(sub))} {CYCLE_SHORT[sub.cycle]}</span>
+                </span>
+                <span className="text-right">
+                  <span className="block font-bold">{fmt(Math.round(monthlyEquivalent(sub)))}/mes</span>
+                  <span className="block text-[11px] text-[var(--dim)]">{monthlyEq > 0 ? `${Math.round((monthlyEquivalent(sub) / monthlyEq) * 100)}% del total` : ""}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+          {top.length === 0 && <li className="py-3 text-sm text-[var(--dim)]">No hay suscripciones activas.</li>}
+        </ul>
+      </section>
+
+
+      <section aria-label="Hasta tu próxima nómina" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="font-extrabold">Hasta tu próxima nómina</h2>
+        {nextPayday ? (
+          <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
+            Cobras el <strong className="text-[var(--text)]">{shortDate(nextPayday)}</strong> ({relativeDay(nextPayday, today)}).
+            Antes de ese día se cobrarán <strong className="text-[var(--text)]">{fmt(untilPaydayTotal)}</strong> en {untilPayday.length} {untilPayday.length === 1 ? "cobro" : "cobros"}
+            {untilPayday.length > 0 ? <>: {untilPayday.slice(0, 5).map((o) => `${o.sub.name} ${fmt(o.amountCents)}`).join(" · ")}{untilPayday.length > 5 ? "…" : ""}</> : ""}.
+            {budget !== null && budget > 0 && (
+              untilPaydayTotal <= budget
+                ? <> Vas dentro de tu presupuesto de {fmt(budget)}.</>
+                : <> Ojo: supera tu presupuesto de {fmt(budget)}.</>
+            )}
+          </p>
+        ) : (
+          <p className="mt-2 text-sm text-[var(--dim)]">Pon el día que cobras y verás cuánto se te va en suscripciones antes de la próxima nómina.</p>
+        )}
+        <div className="mt-4 flex gap-2">
+          <div className="flex-1">
+            <label htmlFor="payday" className="sr-only">Día de nómina (1 a 31)</label>
+            <input id="payday" type="number" inputMode="numeric" min={1} max={31} value={paydayInput}
+              onChange={(e) => setPaydayInput(e.target.value)} placeholder="Día de nómina, ej.: 28"
+              className="w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
+          </div>
+          <button type="button" disabled={savingSettings}
+            onClick={() => {
+              const day = Number.parseInt(paydayInput, 10);
+              onSaveSettings({ ...settings, paydayDay: Number.isInteger(day) && day >= 1 && day <= 31 ? day : null });
+            }}
+            className="spring rounded-2xl bg-[var(--accent)] px-5 font-bold text-white disabled:opacity-50">
+            Guardar
+          </button>
+        </div>
+      </section>
+
+      <ShareSummary active={active} balance={household} today={today} fmt={fmt} onFlash={onFlash} />
+
+      {priceRises.length > 0 && (
+        <section aria-label="Lo que han subido tus precios" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+          <h2 className="font-extrabold">Lo que han subido tus precios</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            Comparado con el precio con el que empezaste cada una, hoy pagas{" "}
+            <strong className={priceRisesTotalYear > 0 ? "text-[#d61c4e]" : "text-[#137a37]"}>
+              {fmt(Math.abs(priceRisesTotalYear))} {priceRisesTotalYear > 0 ? "más" : "menos"} al año
+            </strong>{" "}
+            entre todas (solo tu parte).
+          </p>
+          <ul className="mt-3 space-y-1">
+            {priceRises.map(({ sub, deltaYear, original }) => (
+              <li key={sub.id}>
+                <button type="button" onClick={() => onOpen(sub)}
+                  className="spring flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left hover:bg-[var(--surface-2)]"
+                  aria-label={`Ver ficha de ${sub.name}: te cuesta ${fmt(Math.abs(deltaYear))} ${deltaYear > 0 ? "más" : "menos"} al año que cuando empezaste`}>
+                  <SubIcon sub={sub} size={36} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold">{sub.name}</span>
+                    <span className="block text-xs text-[var(--dim)]">
+                      Empezaste en {fmtFor(sub.currency)(original)} {CYCLE_SHORT[sub.cycle]} y ahora son {fmtFor(sub.currency)(currentAmount(sub))}
+                    </span>
+                  </span>
+                  <span className={`shrink-0 font-extrabold ${deltaYear > 0 ? "text-[#d61c4e]" : "text-[#137a37]"}`}>
+                    {deltaYear > 0 ? "+" : "−"}{fmt(Math.abs(deltaYear))}/año
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section aria-label="Revisión merece la pena" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="text-lg font-extrabold">Revisión mensual: ¿merece la pena?</h2>
+        <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+          Marca «lo he usado» cuando uses un servicio y aquí saldrán las candidatas a cancelar:
+          las que llevas meses sin usar, las duplicadas o parecidas y las más caras al año.
+        </p>
+        <div className="mt-4 grid grid-cols-2 gap-2 text-center">
+          <div className="rounded-2xl bg-[#30d158]/12 px-3 py-3">
+            <span className="block text-xl font-extrabold text-[#137a37]">{fmt(Math.round(pausedSaving * 12))}/año</span>
+            <span className="block text-xs font-semibold text-[var(--dim)]">
+              ya ahorrado con {inactive.length} pausadas/canceladas ({fmt(Math.round(pausedSaving))}/mes)
+            </span>
+          </div>
+          <div className="rounded-2xl bg-[#ff9f0a]/13 px-3 py-3">
+            <span className="block text-xl font-extrabold text-[#b25e00]">{fmt(Math.round(reviewPotentialYearly))}/año</span>
+            <span className="block text-xs font-semibold text-[var(--dim)]">
+              ahorrarías cancelando las {reviewCandidates.length} candidatas de abajo
+            </span>
+          </div>
+        </div>
+        {neverUsed > 0 && active.length > 0 && (
+          <p className="mt-3 rounded-2xl bg-[var(--surface-2)] px-4 py-2.5 text-sm font-semibold">
+            {neverUsed} de {active.length} activas aún no tienen uso marcado. Toca «Lo he usado hoy» en las que sí uses y la revisión será de verdad.
+          </p>
+        )}
+        {reviewCandidates.length === 0 ? (
+          <p className="mt-3 text-sm text-[var(--dim)]">Nada huele raro: todo se usa, sin duplicadas claras ni subidas a la vista. Buen trabajo.</p>
+        ) : (
+          <ul className="mt-4 space-y-2.5">
+            {reviewCandidates.map(({ sub, reasons, savingMonthly, lastUsedDays }) => (
+              <li key={sub.id} className="rounded-[22px] bg-[var(--surface-2)]/60 p-3.5">
+                <div className="flex items-center gap-3">
+                  <SubIcon sub={sub} size={40} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-bold">{sub.name}</span>
+                    <span className="block text-xs leading-snug text-[var(--dim)]">
+                      {reasons.join(" · ")}
+                      {lastUsedDays !== null && lastUsedDays < 45 ? ` · último uso hace ${lastUsedDays} días` : ""}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="block font-extrabold text-[#137a37]">−{fmt(Math.round(savingMonthly * 12))}/año</span>
+                    <span className="block text-[11px] text-[var(--dim)]">si la cancelas ({fmt(Math.round(savingMonthly))}/mes)</span>
+                  </span>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => onMarkUsed(sub)}
+                    disabled={lastUsedDays === 0}
+                    className="spring rounded-xl bg-[#30d158]/18 py-2.5 text-sm font-bold text-[#137a37] disabled:opacity-50"
+                    aria-label={`Marcar que hoy has usado ${sub.name}`}>
+                    {lastUsedDays === 0 ? "Usada hoy ✓" : "Lo he usado hoy"}
+                  </button>
+                  <button type="button" onClick={() => onOpen(sub)}
+                    className="spring rounded-xl bg-[var(--surface)] py-2.5 text-sm font-bold"
+                    aria-label={`Abrir la ficha de ${sub.name} para decidir`}>
+                    Ver ficha y decidir
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {active.length > 0 && (
+          <>
+            <h3 className="mt-5 font-extrabold">Uso registrado</h3>
+            <ul className="mt-2 space-y-1">
+              {[...active]
+                .sort((a, b) => (a.lastUsedOn ?? "").localeCompare(b.lastUsedOn ?? ""))
+                .map((sub) => {
+                  const last = parseDateKey(sub.lastUsedOn);
+                  const days = last ? diffDays(today, last) : null;
+                  return (
+                    <li key={sub.id} className="flex items-center gap-3 rounded-2xl px-2 py-1.5">
+                      <SubIcon sub={sub} size={32} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{sub.name}</span>
+                        <span className="block text-xs text-[var(--dim)]">
+                          {days === null ? "Sin uso marcado nunca"
+                            : days === 0 ? "Usada hoy"
+                            : days === 1 ? "Último uso ayer"
+                            : `Último uso hace ${days} días (${shortDate(last as Date)})`}
+                          {" · "}{fmt(Math.round(monthlyEquivalent(sub) * 12))}/año
+                        </span>
+                      </span>
+                      <button type="button" onClick={() => onMarkUsed(sub)} disabled={days === 0}
+                        className="spring shrink-0 rounded-full bg-[#30d158]/16 px-3 py-1.5 text-xs font-bold text-[#137a37] disabled:opacity-50"
+                        aria-label={`Marcar uso de hoy de ${sub.name} en uso registrado`}>
+                        {days === 0 ? "Hoy ✓" : "Lo he usado"}
+                      </button>
+                    </li>
+                  );
+                })}
+            </ul>
+          </>
+        )}
+      </section>
+
+      {annualCompare.length > 0 && (
+        <section aria-label="Comparador mensual contra anual" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+          <h2 className="font-extrabold">¿Mensual o anual?</h2>
+          <ul className="mt-2 space-y-2 text-sm text-[var(--dim)]">
+            {annualCompare.map(({ sub, yearlyMonthly, annualShare, saving }) => (
+              <li key={sub.id}>
+                <strong className="text-[var(--text)]">{sub.name}</strong>: pagando cada mes son {fmt(yearlyMonthly)}/año;
+                el plan anual cuesta {fmt(annualShare)}/año.{" "}
+                {saving > 0
+                  ? <strong className="text-[#137a37]">Ahorrarías {fmt(saving)} al año con el anual.</strong>
+                  : saving < 0
+                    ? <strong className="text-[#d61c4e]">El anual te saldría {fmt(-saving)} más caro.</strong>
+                    : "Sale igual."}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-[var(--dim)]">Pon el precio del plan anual en «Más opciones» al editar cada servicio mensual.</p>
+        </section>
+      )}
+
+      <section aria-label="Avisos fuera de la app" className="rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
+        <h2 className="font-extrabold">Avisos fuera de la app</h2>
+        <p className="mt-1 text-sm leading-relaxed text-white/60">
+          Esta app no puede enviarte correos ni notificaciones por sí sola. Lo que sí funciona de verdad:
+          recordatorios recurrentes en el calendario de tu móvil (se repiten solos y avisan aunque no abras la app)
+          y un resumen semanal listo para enviarte por correo con un toque.
+        </p>
+        <div className="mt-4 grid gap-2 min-[480px]:grid-cols-2">
+          <button type="button"
+            onClick={() => {
+              const n = downloadAllIcs(subs, today);
+              onFlash(n > 0 ? `${n} recordatorios recurrentes descargados: ábrelos para añadirlos a tu calendario` : "No hay suscripciones activas que exportar");
+            }}
+            className="spring rounded-2xl bg-[#30d158] px-4 py-3 font-bold text-[#0b2e16]"
+            aria-label="Exportar todos los recordatorios recurrentes al calendario del móvil">
+            Recordatorios para mi calendario
+          </button>
+          <a
+            href={`mailto:${encodeURIComponent(emailInput.trim())}?subject=${encodeURIComponent("Resumen semanal de suscripciones")}&body=${encodeURIComponent(
+              `Media mensual: ${fmt(Math.round(monthlyEq))}\nPrevisión 12 meses: ${fmt(forecastTotal)}\n\nPróximos cobros:\n${occurrencesBetween(subs, today, new Date(today.getFullYear(), today.getMonth(), today.getDate() + 6)).map((o) => `- ${o.sub.name}: ${fmt(o.amountCents)} el ${shortDate(o.date)}`).join("\n") || "- Ninguno esta semana"}`,
+            )}`}
+            className="spring flex items-center justify-center rounded-2xl bg-white/12 px-4 py-3 text-center font-bold"
+            aria-label="Preparar el resumen semanal por correo">
+            Resumen semanal por correo
+          </a>
+        </div>
+        <div className="mt-4 flex gap-2">
+          <div className="flex-1">
+            <label htmlFor="summary-email" className="sr-only">Tu correo para el resumen semanal</label>
+            <input id="summary-email" {...FIELDS.updateSettings.email} type="email" inputMode="email" value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)} placeholder="tu@correo.es"
+              className="w-full rounded-2xl bg-white/10 px-4 py-3 text-base text-white outline-none placeholder:text-white/40 focus:ring-2 focus:ring-[#64d2ff]" />
+          </div>
+          <button type="button" disabled={savingSettings}
+            onClick={() => onSaveSettings({ ...settings, email: emailInput.trim(), weeklySummary: Boolean(emailInput.trim()) })}
+            className="spring rounded-2xl bg-[var(--accent)] px-5 font-bold text-white disabled:opacity-50">
+            Guardar
+          </button>
+        </div>
+        <p className="mt-2 text-xs text-white/45">
+          {settings.weeklySummary && settings.email
+            ? `Resumen semanal preparado para ${settings.email}: toca el botón de arriba cada semana para enviártelo.`
+            : "Guarda tu correo y el botón de resumen lo usará directamente."}
+        </p>
+      </section>
+
+      <section aria-label="Tipos de cambio" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="font-extrabold">Tipos de cambio</h2>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          Para convertir suscripciones en dólares o libras a tu moneda principal ({currency}).
+          Ajústalos cuando quieras: 1 $ = {usdRateInput} € · 1 £ = {gbpRateInput} €.
+        </p>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <div>
+            <label htmlFor="usd-rate" className="mb-1 block text-xs font-semibold text-[var(--dim)]">1 dólar en euros</label>
+            <input id="usd-rate" inputMode="decimal" value={usdRateInput} onChange={(e) => setUsdRateInput(e.target.value)}
+              className="w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
+          </div>
+          <div>
+            <label htmlFor="gbp-rate" className="mb-1 block text-xs font-semibold text-[var(--dim)]">1 libra en euros</label>
+            <input id="gbp-rate" inputMode="decimal" value={gbpRateInput} onChange={(e) => setGbpRateInput(e.target.value)}
+              className="w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
+          </div>
+        </div>
+        <button type="button" disabled={savingSettings}
+          onClick={() => {
+            const usd = Math.round(parseFloat(usdRateInput.replace(",", ".")) * 1000);
+            const gbp = Math.round(parseFloat(gbpRateInput.replace(",", ".")) * 1000);
+            if (!(usd > 0) || !(gbp > 0)) { onFlash("Pon tipos de cambio válidos, por ejemplo 0,92"); return; }
+            onSaveSettings({ ...settings, usdRateMilli: usd, gbpRateMilli: gbp });
+          }}
+          className="spring mt-3 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold disabled:opacity-50">
+          Guardar tipos de cambio
+        </button>
+      </section>
+
+      <section aria-label="Ideas para ahorrar" className="space-y-2">
+        <SectionTitle>Para revisar</SectionTitle>
+        {bigRenewals.length > 0 && (
+          <article className="rounded-[26px] bg-[#ff9f0a]/13 p-4">
+            <h3 className="font-bold">Renovaciones grandes en 90 días</h3>
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              {bigRenewals.map((o) => `${o.sub.name} (${fmt(o.amountCents)}, ${shortDate(o.date)})`).join(" · ")}
+            </p>
+          </article>
+        )}
+        {byCategory[0] && (
+          <article className="rounded-[26px] bg-[var(--surface)] p-4 shadow-sm">
+            <h3 className="font-bold">Tu mayor categoría es {byCategory[0].label}</h3>
+            <p className="mt-1 text-sm text-[var(--dim)]">{fmt(Math.round(byCategory[0].cents))}/mes entre {byCategory[0].count} {byCategory[0].count === 1 ? "servicio" : "servicios"}.</p>
+          </article>
+        )}
+        {shared.length > 0 && (
+          <article className="rounded-[26px] bg-[var(--surface)] p-4 shadow-sm">
+            <h3 className="font-bold">Compartes {shared.length} {shared.length === 1 ? "servicio" : "servicios"}</h3>
+            <ul className="mt-1 space-y-1 text-sm text-[var(--dim)]">
+              {shared.map((s) => (
+                <li key={s.id}>
+                  {s.name}: total {fmt(s.amountCents)}, tu parte {fmt(personalAmount(s))}
+                  {s.payerName ? ` · paga ${s.payerName}` : ""}
+                  {s.splitCount > 1 ? ` · entre los demás, ${fmt(Math.round((s.amountCents - personalAmount(s)) / (s.splitCount - 1)))} cada uno` : ""}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs text-[var(--dim)]">Los totales de la app cuentan solo tu parte.</p>
+          </article>
+        )}
+        {inactive.length > 0 && (
+          <article className="rounded-[26px] bg-[#30d158]/12 p-4">
+            <h3 className="font-bold">Ya estás ahorrando {fmt(Math.round(pausedSaving))}/mes</h3>
+            <p className="mt-1 text-sm text-[var(--dim)]">Entre pausadas y canceladas: {inactive.map((s) => s.name).join(", ")}.</p>
+          </article>
+        )}
+      </section>
+    </div>
+  );
+}

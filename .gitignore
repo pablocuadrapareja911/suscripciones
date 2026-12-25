@@ -1,0 +1,8 @@
+node_modules/
+www.tmp-*/
+www.old-*/
+android/
+*.keystore
+.env
+.env.*
+.DS_Store
