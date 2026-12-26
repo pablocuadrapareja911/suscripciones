@@ -7,13 +7,14 @@ import { getRates, getPriceChanges, getChargeRecords, startOfDay, diffDays, pars
 export const icsStamp = (d: Date) =>
   `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
 export const icsEscape = (t: string) => t.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
-export function icsEvent(sub: Sub, today: Date): string[] | null {
+export function icsEvent(sub: Sub, today: Date, reminderDaysOverride?: number): string[] | null {
   const trial = parseDateKey(sub.trialEndsOn);
   const target = trial && trial >= startOfDay(today) ? trial : nextCharge(sub, today);
   if (!target) return null;
   const isTrial = Boolean(trial && trial >= startOfDay(today));
   const nextDay = new Date(target.getFullYear(), target.getMonth(), target.getDate() + 1);
-  const alarmDays = isTrial ? Math.max(1, sub.reminderDays) : Math.max(0, sub.reminderDays);
+  const reminder = reminderDaysOverride ?? sub.reminderDays;
+  const alarmDays = isTrial ? Math.max(1, reminder) : Math.max(0, reminder);
   const title = isTrial ? `Termina la prueba gratuita de ${sub.name}` : `Se cobra ${sub.name}`;
   const rrule = isTrial ? null : {
     weekly: "RRULE:FREQ=WEEKLY",
@@ -55,10 +56,10 @@ export function downloadReminderIcs(sub: Sub, today: Date) {
   downloadIcs(`recordatorio-${sub.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.ics`, [event]);
   return true;
 }
-export function downloadAllIcs(subs: Sub[], today: Date): number {
+export function downloadAllIcs(subs: Sub[], today: Date, reminderDaysOverride?: number): number {
   const events = subs
     .filter((sub) => sub.status === "active")
-    .map((sub) => icsEvent(sub, today))
+    .map((sub) => icsEvent(sub, today, reminderDaysOverride))
     .filter((e): e is string[] => e !== null);
   if (events.length > 0) downloadIcs("suscripciones-recordatorios.ics", events);
   return events.length;

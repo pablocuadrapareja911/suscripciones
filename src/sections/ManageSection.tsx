@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { api } from "../api";
-import type { Sub, Settings, Cycle, Status, Preset, PriceChange, ChargeRecord, Payload, TrashItem } from "../types";
+import type { Currency, Sub, Settings, Cycle, Status, Preset, PriceChange, ChargeRecord, Payload, TrashItem } from "../types";
 import { CYCLE_SHORT } from "../catalog";
 import { dateKey, personalAmount, monthlyEquivalent, nextCharge } from "../lib";
 import { downloadAllIcs } from "../alerts";
-import { SubIcon, Icon } from "../ui";
+import { AnimatedMoney, SubIcon, Icon } from "../ui";
+import { allSubsTotals } from "../presentation";
+import { isEffectivelyActive } from "../engine";
 import { CSV_HEADERS, downloadCsv, exportSubs, parseImportCsv } from "../csv";
 import { BankImport } from "./BankImport";
 import { SwipeableSubCard, type SwipeConfirm } from "./SwipeableSubCard";
 
-export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus, onCancelUntil, onDelete, busy, onImport, importing, onRestore, onPurge, onFlash, onAddPreset, onInvalidate }: {
-  subs: Sub[]; today: Date; fmt: (n: number) => string;
+export function ManageSection({ subs, today, fmt, currency, trash, onOpen, onAdd, onStatus, onCancelUntil, onDelete, busy, onImport, importing, onRestore, onPurge, onFlash, onAddPreset, onInvalidate }: {
+  subs: Sub[]; today: Date; fmt: (n: number) => string; currency: Currency;
   trash: TrashItem[];
   onOpen: (sub: Sub) => void; onAdd: () => void;
   onStatus: (sub: Sub, status: Status) => void;
@@ -26,7 +28,7 @@ export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | Status>("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
-  const [sort, setSort] = useState<"next" | "amount" | "monthly" | "name">("next");
+  const [sort, setSort] = useState<"next" | "amount" | "monthly" | "name">("name");
   const [importMsg, setImportMsg] = useState("");
   const [pendingImport, setPendingImport] = useState<{ rows: Payload[]; errors: number; fileName: string } | null>(null);
   const [backupMsg, setBackupMsg] = useState("");
@@ -56,6 +58,11 @@ export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus
     paused: subs.filter((s) => s.status === "paused").length,
     cancelled: subs.filter((s) => s.status === "cancelled").length,
   };
+
+  // Tarjetas de la captura: media al mes y al año de las activas.
+  const totals = allSubsTotals(
+    subs.filter((sub) => isEffectivelyActive(sub, today)).map((sub) => monthlyEquivalent(sub)),
+  );
 
   const visible = (() => {
     const q = search.trim().toLowerCase();
@@ -119,22 +126,43 @@ export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus
 
   return (
     <div key="manage" className="anim-tab space-y-4">
-      <header className="flex items-start justify-between gap-3 px-1 pt-2">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Gestionar</h1>
-          <p className="mt-1 text-sm text-[var(--dim)]">{counts.all} servicios · {counts.active} activos · {counts.paused} pausados · {counts.cancelled} cancelados</p>
+      {/* «Todas tus suscripciones», como la captura de Pablo: fondo
+          crema, dos tarjetas blancas y lista limpia agrupada. */}
+      <div className="-mx-1 min-w-0 overflow-hidden rounded-[32px] bg-[#f6efe6] p-3 text-[#1b1b2f] shadow-sm sm:p-4">
+      <header className="px-1 pt-1">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="min-w-0 flex-1 truncate text-[25px] font-extrabold leading-tight tracking-tight">Todas tus suscripciones</h1>
+          <button type="button" onClick={onAdd} className="spring flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#101018] text-white shadow-lg" aria-label="Añadir suscripción">
+            <Icon path="M12 5v14M5 12h14" size={20} />
+          </button>
         </div>
-        <button type="button" onClick={onAdd} className="spring flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white shadow-lg shadow-[#0a84ff]/35" aria-label="Añadir suscripción">
-          <Icon path="M12 5v14M5 12h14" size={16} /> Añadir
-        </button>
+        <p className="mt-0.5 text-sm text-[#7a7a8c]">{counts.all} servicios · {counts.active} activos · {counts.paused} pausados · {counts.cancelled} cancelados</p>
       </header>
 
-      <section aria-label="Buscar y filtrar" className="rounded-[28px] bg-[var(--surface)] p-4 shadow-sm">
+      <div className="mt-4 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3" aria-label="Resumen de gasto">
+        <div className="min-w-0 rounded-[24px] bg-white p-4 shadow-sm">
+          <span className="block text-sm text-[#7a7a8c]">Media al mes</span>
+          <AnimatedMoney cents={totals.monthlyCents} currency={currency}
+            className="mt-1 block whitespace-nowrap text-[24px] font-extrabold leading-none tracking-tight min-[420px]:text-[27px]" />
+        </div>
+        <div className="min-w-0 rounded-[24px] bg-white p-4 shadow-sm">
+          <span className="block text-sm text-[#7a7a8c]">Al año</span>
+          <AnimatedMoney cents={totals.yearlyCents} currency={currency}
+            className="mt-1 block whitespace-nowrap text-[24px] font-extrabold leading-none tracking-tight min-[420px]:text-[27px]" />
+        </div>
+      </div>
+
+      <details className="group mt-3">
+        <summary className="spring flex cursor-pointer list-none items-center justify-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-bold text-[#55556a] shadow-sm [&::-webkit-details-marker]:hidden">
+          <Icon path="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12ZM20 20l-3.8-3.8" size={16} />
+          Buscar y filtrar
+        </summary>
+      <section aria-label="Buscar y filtrar" className="mt-3">
         <label htmlFor="manage-search" className="sr-only">Buscar suscripciones</label>
         <div className="relative">
           <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--dim)]"><Icon path="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12ZM20 20l-3.8-3.8" size={19} /></span>
           <input id="manage-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por nombre, categoría, pago o nota…"
-            className="w-full rounded-2xl bg-[var(--surface-2)] py-3 pl-11 pr-4 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
+            className="w-full rounded-full bg-white py-3 pl-11 pr-4 text-base shadow-sm outline-none focus:ring-2 focus:ring-[var(--accent)]" />
         </div>
         <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Filtrar por estado">
           {([
@@ -144,24 +172,24 @@ export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus
             { id: "cancelled" as const, label: `Canceladas (${counts.cancelled})` },
           ]).map((f) => (
             <button key={f.id} type="button" onClick={() => setStatusFilter(f.id)} aria-pressed={statusFilter === f.id}
-              className={`spring rounded-full px-3.5 py-1.5 text-sm font-semibold ${statusFilter === f.id ? "bg-[#101018] text-white" : "bg-[var(--surface-2)] text-[var(--dim)]"}`}>
+              className={`spring rounded-full px-3.5 py-1.5 text-sm font-semibold shadow-sm ${statusFilter === f.id ? "bg-[#101018] text-white" : "bg-white text-[#7a7a8c]"}`}>
               {f.label}
             </button>
           ))}
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div>
-            <label htmlFor="manage-category" className="mb-1 block text-xs font-semibold text-[var(--dim)]">Categoría</label>
+            <label htmlFor="manage-category" className="mb-1 block text-xs font-semibold text-[#7a7a8c]">Categoría</label>
             <select id="manage-category" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}
-              className="w-full rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 outline-none focus:ring-2 focus:ring-[var(--accent)]">
+              className="w-full rounded-2xl bg-white px-3 py-2.5 shadow-sm outline-none focus:ring-2 focus:ring-[var(--accent)]">
               <option value="all">Todas</option>
               {categories.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
           <div>
-            <label htmlFor="manage-sort" className="mb-1 block text-xs font-semibold text-[var(--dim)]">Ordenar por</label>
+            <label htmlFor="manage-sort" className="mb-1 block text-xs font-semibold text-[#7a7a8c]">Ordenar por</label>
             <select id="manage-sort" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}
-              className="w-full rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 outline-none focus:ring-2 focus:ring-[var(--accent)]">
+              className="w-full rounded-2xl bg-white px-3 py-2.5 shadow-sm outline-none focus:ring-2 focus:ring-[var(--accent)]">
               <option value="next">Próximo cobro</option>
               <option value="monthly">Coste mensual</option>
               <option value="amount">Importe del cobro</option>
@@ -170,23 +198,24 @@ export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus
           </div>
         </div>
       </section>
+      </details>
 
-      <section aria-label="Lista de suscripciones">
+      <section aria-label="Lista de suscripciones" className="mt-4">
         {visible.length === 0 ? (
-          <div className="rounded-[28px] bg-[var(--surface)] p-6 text-center shadow-sm">
+          <div className="rounded-[26px] bg-white p-6 text-center shadow-sm">
             <h2 className="font-extrabold">{subs.length === 0 ? "Aún no hay suscripciones" : "Nada coincide con ese filtro"}</h2>
-            <p className="mt-1 text-sm text-[var(--dim)]">{subs.length === 0 ? "Añade la primera o importa un CSV." : "Prueba con otra búsqueda o quita los filtros."}</p>
+            <p className="mt-1 text-sm text-[#7a7a8c]">{subs.length === 0 ? "Añade la primera o importa un CSV." : "Prueba con otra búsqueda o quita los filtros."}</p>
             {subs.length > 0 && (
               <button type="button" onClick={() => { setSearch(""); setStatusFilter("all"); setCategoryFilter("all"); }}
-                className="spring mt-4 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold">Quitar filtros</button>
+                className="spring mt-4 rounded-full bg-[#f6efe6] px-4 py-2 text-sm font-bold">Quitar filtros</button>
             )}
           </div>
         ) : (
           <>
-            <p className="mb-2 px-1 text-xs text-[var(--dim)]">
+            <p className="mb-2 px-1 text-xs text-[#7a7a8c]">
               Desliza una suscripción a la izquierda para pausarla, cancelarla o borrarla.
             </p>
-            <ul className="space-y-2.5">
+            <ul className="divide-y divide-black/[0.06] overflow-hidden rounded-[26px] bg-white shadow-sm">
               {visible.map((sub, idx) => (
                 <SwipeableSubCard
                   key={sub.id}
@@ -212,6 +241,7 @@ export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus
           </>
         )}
       </section>
+      </div>
 
       <section aria-label="Importar y exportar" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
         <h2 className="font-extrabold">Importar y exportar</h2>

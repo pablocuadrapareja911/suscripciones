@@ -19,11 +19,12 @@
 // al recibir el foco de teclado la tarjeta se abre sola.
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { Status, Sub } from "../types";
-import { CHANNEL_LABEL, CYCLE_SHORT, STATUS_LABEL } from "../catalog";
+import { CHANNEL_LABEL, STATUS_LABEL } from "../catalog";
 import {
   dateKey, monthlyEquivalent, nextCharge, parseDateKey, personalAmount,
-  relativeDay, shortDate, startOfDay,
+  shortDate, startOfDay,
 } from "../lib";
+import { amountSubLabel, billingSubtitle } from "../presentation";
 import { SubIcon, Icon } from "../ui";
 import {
   SWIPE_ACTIONS_WIDTH, SWIPE_LOCK_PX, clampSwipeOffset, isHorizontalSwipe,
@@ -151,17 +152,16 @@ export function SwipeableSubCard({ sub, today, fmt, idx, open, confirm, busy, on
     }
   };
 
-  const nextDate = nextCharge(sub, today);
   const pauseLabel = sub.status === "active" ? "Pausar" : "Reanudar";
   const actionCls = "flex flex-1 flex-col items-center justify-center gap-1 px-1 text-xs font-bold text-white disabled:opacity-60";
 
   return (
     <li data-sub-card={sub.id} className="anim-rise" style={{ animationDelay: `${Math.min(idx, 8) * 45}ms` }}
       onKeyDown={(e) => { if (e.key === "Escape" && (open || confirm)) closeAndRefocus(); }}>
-      <div className="relative overflow-hidden rounded-[26px] bg-[var(--surface)] shadow-sm">
+      <div className="relative overflow-hidden bg-white">
         {/* Tarjeta (primer plano): se desplaza y destapa las acciones. */}
         <div
-          className={`relative z-10 flex touch-pan-y select-none items-center gap-2 rounded-[26px] bg-[var(--surface)] p-3 ${dragging ? "" : "swipe-card"} ${open || dragging ? "shadow-[0_0_24px_rgba(10,10,30,0.16)]" : ""}`}
+          className={`relative z-10 flex touch-pan-y select-none items-center bg-white px-4 py-3.5 ${dragging ? "" : "swipe-card"} ${open || dragging ? "shadow-[0_0_24px_rgba(10,10,30,0.16)]" : ""}`}
           style={{ transform: `translateX(${offset}px)` }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -174,27 +174,23 @@ export function SwipeableSubCard({ sub, today, fmt, idx, open, confirm, busy, on
             }
           }}
         >
-          <button type="button" ref={detailBtnRef} onClick={onOpenDetail} className="spring flex min-w-0 flex-1 items-center gap-3 rounded-2xl px-1 py-1 text-left"
-            aria-label={`Ver ficha de ${sub.name}, ${STATUS_LABEL[sub.status].toLowerCase()}, ${fmt(personalAmount(sub))} ${CYCLE_SHORT[sub.cycle]}`}>
-            <SubIcon sub={sub} size={44} dimmed={sub.status !== "active"} delay={idx * 40} />
+          <button type="button" ref={detailBtnRef} onClick={onOpenDetail} className="spring flex min-w-0 flex-1 items-center gap-3.5 text-left"
+            aria-label={`Ver ficha de ${sub.name}, ${billingSubtitle(sub)}, ${fmt(personalAmount(sub))} ${amountSubLabel(sub, monthlyEquivalent(sub), fmt)}${sub.status !== "active" ? `, ${STATUS_LABEL[sub.status].toLowerCase()}` : ""}`}>
+            <SubIcon sub={sub} size={46} dimmed={sub.status !== "active"} delay={idx * 40} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-bold">{sub.name}</span>
-              <span className="block truncate text-xs text-[var(--dim)]">
-                <span className={`font-bold ${sub.status === "active" ? "text-[#137a37]" : sub.status === "paused" ? "text-[#b25e00]" : "text-[#d61c4e]"}`}>{STATUS_LABEL[sub.status]}</span>
-                {" · "}{sub.category}{sub.paymentMethod ? ` · ${sub.paymentMethod}` : ""} · {nextDate ? `próximo ${relativeDay(nextDate, today)}` : sub.status === "cancelled" && sub.endDate && parseDateKey(sub.endDate) && (parseDateKey(sub.endDate) as Date) >= startOfDay(today) ? `con acceso hasta el ${shortDate(parseDateKey(sub.endDate) as Date)}` : "sin próximos cobros"}{sub.payerName ? ` · paga ${sub.payerName}` : ""}
+              <span className="block truncate text-[17px] font-bold leading-snug text-[#1b1b2f]">{sub.name}</span>
+              <span className="block truncate text-sm leading-snug text-[#7a7a8c]">
+                {billingSubtitle(sub)}
+                {sub.splitCount > 1 ? " · tu parte" : ""}
+                {sub.status !== "active" ? (
+                  <> · <span className={`font-bold ${sub.status === "paused" ? "text-[#b25e00]" : "text-[#d61c4e]"}`}>{STATUS_LABEL[sub.status]}</span></>
+                ) : null}
               </span>
-              <span className="block text-xs font-semibold text-[var(--dim)]">{fmt(Math.round(monthlyEquivalent(sub)))}/mes de media</span>
             </span>
             <span className="shrink-0 text-right">
-              <span className="block font-extrabold">{fmt(personalAmount(sub))}</span>
-              <span className="block text-[11px] text-[var(--dim)]">{CYCLE_SHORT[sub.cycle]}</span>
+              <span className="block text-[17px] font-bold leading-snug text-[#1b1b2f]">{sub.variableAmount ? "≈" : ""}{fmt(personalAmount(sub))}</span>
+              <span className="block text-sm leading-snug text-[#7a7a8c]">{amountSubLabel(sub, monthlyEquivalent(sub), fmt)}</span>
             </span>
-          </button>
-          <button type="button"
-            onClick={() => onStatus(sub.status === "active" ? "paused" : "active")}
-            aria-label={sub.status === "active" ? `Pausar ${sub.name}` : `Reactivar ${sub.name}`}
-            className={`spring flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${sub.status === "active" ? "bg-[#ff9f0a]/15 text-[#b25e00]" : "bg-[#30d158]/15 text-[#137a37]"}`}>
-            <Icon path={sub.status === "active" ? "M9 5v14M15 5v14" : "M8 5v14l11-7z"} size={18} />
           </button>
         </div>
 
@@ -243,7 +239,7 @@ export function SwipeableSubCard({ sub, today, fmt, idx, open, confirm, busy, on
       </div>
 
       {confirm === "cancel" && sub.status !== "cancelled" && (
-        <div className="anim-rise mt-2 rounded-[22px] bg-[#ff375f]/10 p-4" role="group" aria-label={`Cancelar ${sub.name}`}>
+        <div className="anim-rise mx-3 mb-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="group" aria-label={`Cancelar ${sub.name}`}>
           <h3 className="font-extrabold">¿Cómo la cancelas?</h3>
           <p role="alert" className="mt-2 rounded-2xl bg-[#ff375f]/14 px-4 py-3 text-sm font-semibold leading-relaxed">
             Ojo: esto <strong>solo se apunta en esta app</strong>. Para que dejen de cobrarte tienes que
@@ -278,7 +274,7 @@ export function SwipeableSubCard({ sub, today, fmt, idx, open, confirm, busy, on
       )}
 
       {confirm === "delete" && (
-        <div className="anim-rise mt-2 rounded-[22px] bg-[#ff375f]/10 p-4" role="group" aria-label={`Borrar ${sub.name}`}>
+        <div className="anim-rise mx-3 mb-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="group" aria-label={`Borrar ${sub.name}`}>
           <h3 className="font-extrabold">¿Borrar {sub.name}?</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
             Se va a la papelera, donde se guarda 30 días por si te arrepientes, y al borrarla podrás deshacerlo.

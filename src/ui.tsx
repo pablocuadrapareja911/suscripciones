@@ -19,15 +19,15 @@ export function AnimatedMoney({ cents, currency, className }: { cents: number; c
     let raf = 0;
     const tick = (t: number) => {
       if (t0 === null) t0 = t;
-      const p = Math.max(0, Math.min(1, (t - t0) / 650));
-      const eased = 1 - Math.pow(1 - p, 3);
+      const p = Math.max(0, Math.min(1, (t - t0) / 760));
+      const eased = 1 - Math.pow(1 - p, 4);
       setShown(Math.round(from + (cents - from) * eased));
       if (p < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [cents]);
-  return <span className={className}>{fmt(shown)}</span>;
+  return <span className={className} style={{ fontVariantNumeric: "tabular-nums" }}>{fmt(shown)}</span>;
 }
 
 /** Baldosa con el pictograma de un logo integrado. */
@@ -59,7 +59,7 @@ export function SubIcon({ sub, size = 34, dimmed = false, delay = 0 }: {
       style={{
         width: size, height: size, borderRadius: size * 0.3,
         background: customUrl ? "var(--surface-2)" : logo ? logo.bg : `linear-gradient(145deg, ${sub.color}, ${sub.color}bb)`,
-        fontSize: size * (initials.length > 1 ? 0.34 : 0.46), letterSpacing: "-0.02em", opacity: dimmed ? 0.42 : 1,
+        fontSize: size * (initials.length > 1 ? 0.34 : 0.46), letterSpacing: "-0.02em", opacity: dimmed ? 0.62 : 1,
         boxShadow: dimmed ? "none" : `0 4px 12px ${shadowColor}55`,
         animationDelay: `${delay}ms`,
       }}
@@ -72,7 +72,7 @@ export function SubIcon({ sub, size = 34, dimmed = false, delay = 0 }: {
         <svg viewBox="0 0 24 24" width={size * 0.86} height={size * 0.86} aria-hidden>{logo.glyph}</svg>
       ) : initials}
       {dimmed && (
-        <span className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#30d158] text-[9px] font-black text-white">✓</span>
+        <span className="anim-check absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#30d158] text-[8px] font-black leading-none text-white ring-2 ring-white">✓</span>
       )}
     </span>
   );
