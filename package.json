@@ -1,6 +1,6 @@
 {
   "name": "suscripciones",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Calendario de suscripciones: app Android y web al unísono (misma www/), patrón Home Stuff.",
   "type": "module",

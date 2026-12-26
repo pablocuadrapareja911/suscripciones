@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isEffectivelyActive, personalAmount as enginePersonal, sumOccurrences } from "./engine";
-import { api } from "./api";
+import { api, APP_VERSION } from "./api";
 import { AnalysisSection } from "./sections/AnalysisSection";
 import { ManageSection } from "./sections/ManageSection";
 import { PresetPicker } from "./sections/PresetPicker";
@@ -25,7 +25,6 @@ export function App() {
   const today = useMemo(() => new Date(), []);
   const [tab, setTab] = useState<Tab>("home");
   const [view, setView] = useState({ y: today.getFullYear(), m: today.getMonth() });
-  const [direction, setDirection] = useState<1 | -1>(1);
   const [selectedDay, setSelectedDay] = useState(today.getDate());
   const [sheet, setSheet] = useState<SheetState>(null);
   const [detail, setDetail] = useState<Sub | null>(null);
@@ -48,10 +47,47 @@ export function App() {
   const pageTurnTimer = useRef<number | null>(null);
   // Día con varios cobros expandido sobre el calendario.
   const [expandedDay, setExpandedDay] = useState<number | null>(null);
+  // Hoja vieja enrollándose al cambiar de mes (vídeo de Rema).
+  const [rolling, setRolling] = useState<{ y: number; m: number; dir: 1 | -1; key: number } | null>(null);
+  const rollTimer = useRef<number | null>(null);
+  const startRoll = (fromY: number, fromM: number, dir: 1 | -1) => {
+    if (rollTimer.current) window.clearTimeout(rollTimer.current);
+    setRolling({ y: fromY, m: fromM, dir, key: Date.now() });
+    rollTimer.current = window.setTimeout(() => setRolling(null), 920);
+  };
   // Hoja de recordatorios de renovación (captura Renewly).
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [reminderChoice, setReminderChoice] = useState(1);
   const [savingReminders, setSavingReminders] = useState(false);
+  // En iPhone, la web añadida a pantalla de inicio puede reabrirse
+  // con la versión antigua en memoria y no enterarse de la nueva.
+  // Al abrir y al volver a primer plano se comprueba si el servidor
+  // ya sirve otro paquete; si es así, se ofrece actualizar.
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const current = document.querySelector<HTMLScriptElement>('script[src*="assets/index-"]')?.src ?? "";
+        const currentName = current.match(/assets\/index-[^"/]+\.js/)?.[0];
+        if (!currentName) return;
+        const res = await fetch(`./index.html?actualizacion=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const html = await res.text();
+        const servedName = html.match(/assets\/index-[^"/]+\.js/)?.[0];
+        if (!cancelled && servedName && servedName !== currentName) setUpdateAvailable(true);
+      } catch { /* sin conexión: se sigue con esta versión */ }
+    };
+    void check();
+    const onVisible = () => { if (document.visibilityState === "visible") void check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", check);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", check);
+    };
+  }, []);
 
   const query = useQuery({ queryKey: ["subscriptions"], queryFn: () => api.listSubscriptions({}) });
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: () => api.getSettings({}) });
@@ -107,16 +143,17 @@ export function App() {
   const detailSub = detail ? subs.find((s) => s.id === detail.id) ?? null : null;
 
   const isCurrentMonth = view.y === today.getFullYear() && view.m === today.getMonth();
-  const chargesByDay = (() => {
+  const chargesFor = (y: number, m: number) => {
     const map = new Map<number, Occurrence[]>();
-    const monthStart = new Date(view.y, view.m, 1);
-    const monthEnd = new Date(view.y, view.m + 1, 0);
+    const monthStart = new Date(y, m, 1);
+    const monthEnd = new Date(y, m + 1, 0);
     for (const occ of occurrencesBetween(subs, monthStart, monthEnd)) {
       map.set(occ.date.getDate(), [...(map.get(occ.date.getDate()) ?? []), occ]);
     }
     for (const list of map.values()) list.sort((a, b) => b.amountCents - a.amountCents);
     return map;
-  })();
+  };
+  const chargesByDay = chargesFor(view.y, view.m);
 
   const { total, charged, remaining } = (() => {
     let t = 0, c = 0, r = 0;
@@ -186,7 +223,7 @@ export function App() {
   const moveMonth = (delta: 1 | -1) => {
     setExpandedDay(null);
     setPeriod("month");
-    setDirection(delta);
+    startRoll(view.y, view.m, delta);
     setView((v) => {
       const d = new Date(v.y, v.m + delta, 1);
       return { y: d.getFullYear(), m: d.getMonth() };
@@ -195,11 +232,12 @@ export function App() {
   };
   const goToday = () => {
     setExpandedDay(null);
-    setDirection(view.y * 12 + view.m < today.getFullYear() * 12 + today.getMonth() ? 1 : -1);
+    const dir = view.y * 12 + view.m < today.getFullYear() * 12 + today.getMonth() ? 1 : -1;
+    if (!isCurrentMonth) startRoll(view.y, view.m, dir);
     setView({ y: today.getFullYear(), m: today.getMonth() });
     setSelectedDay(today.getDate());
   };
-  const onPagePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+  const onPagePointerDown = (e: PointerEvent<HTMLElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (pageTurnTimer.current) window.clearTimeout(pageTurnTimer.current);
     setTurningPage(false);
@@ -210,18 +248,18 @@ export function App() {
       width: e.currentTarget.getBoundingClientRect().width || 360,
     };
   };
-  const onPagePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+  const onPagePointerMove = (e: PointerEvent<HTMLElement>) => {
     const g = pageGesture.current;
     if (!g || g.pointerId !== e.pointerId || g.abandoned) return;
     const dx = e.clientX - g.startX;
     const dy = e.clientY - g.startY;
     if (!g.locked) {
       // Vertical claro: es scroll de la página, no tocar la hoja.
-      if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
+      if (Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 1.6) {
         g.abandoned = true;
         return;
       }
-      if (Math.abs(dx) <= 10 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+      if (Math.abs(dx) <= 6 || Math.abs(dx) < Math.abs(dy) * 0.8) return;
       g.locked = true;
       setDraggingPage(true);
       setExpandedDay(null);
@@ -236,7 +274,7 @@ export function App() {
     const eased = Math.sign(dx) * limit * (1 - Math.exp(-Math.abs(dx) / limit));
     setDragX(eased);
   };
-  const endPageGesture = (e: PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+  const endPageGesture = (e: PointerEvent<HTMLElement>, cancelled: boolean) => {
     const g = pageGesture.current;
     if (!g || g.pointerId !== e.pointerId) return;
     pageGesture.current = null;
@@ -417,15 +455,108 @@ export function App() {
   const selectedDate = new Date(view.y, view.m, selectedDay);
   const selectedTotal = sumOccurrences(selectedCharges);
   const blanks = (new Date(view.y, view.m, 1).getDay() + 6) % 7;
-  const dim = daysInMonth(view.y, view.m);
   const progress = total > 0 ? Math.round((charged / total) * 100) : 0;
   const budgetPct = settings.budgetCents && settings.budgetCents > 0
     ? Math.round((monthlyEq / settings.budgetCents) * 100) : null;
+
+
+  // Una hoja del calendario (cabecera + rejilla). La viva es
+  // interactiva y sus iconos entran con pop; la vieja se dibuja
+  // encima enrollándose al cambiar de mes, sin tocar nada.
+  const renderSheet = (y: number, m: number, interactive: boolean) => {
+    const charges = chargesFor(y, m);
+    const blanks = (new Date(y, m, 1).getDay() + 6) % 7;
+    const dim = daysInMonth(y, m);
+    const isCur = y === today.getFullYear() && m === today.getMonth();
+    return (
+      <>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-2xl font-extrabold tracking-tight">
+                  {monthName(y, m).split(" ")[0]}{" "}
+                  <span className="font-bold text-[#9a9aa6]">{y}</span>
+                </h2>
+                <div className="flex items-center gap-1.5">
+                  {interactive && !isCur && (
+                    <button type="button" onClick={goToday} className="spring min-h-11 rounded-full bg-black/5 px-4 text-sm font-semibold text-[var(--accent)]">Hoy</button>
+                  )}
+                  <button type="button" tabIndex={interactive ? undefined : -1} onClick={() => moveMonth(-1)} aria-label="Mes anterior" className="spring flex h-11 w-11 items-center justify-center rounded-full bg-black/5"><Chevron dir="left" /></button>
+                  <button type="button" tabIndex={interactive ? undefined : -1} onClick={() => moveMonth(1)} aria-label="Mes siguiente" className="spring flex h-11 w-11 items-center justify-center rounded-full bg-black/5"><Chevron dir="right" /></button>
+                </div>
+              </div>
+
+              {/* La hoja sigue al dedo: se desplaza, gira como papel
+                  y se le nota la sombra; al soltar voltea de mes o
+                  vuelve con muelle. */}
+              <div className="relative">
+                <div aria-hidden
+                  className={`pointer-events-none absolute -inset-2 z-10 rounded-[24px] ${dragX < 0 ? "page-turn-shade" : "page-turn-shade-prev"}`}
+                  style={{ opacity: Math.min(1, Math.abs(dragX) / 130) }} />
+                <div className="mt-4 grid grid-cols-[repeat(7,minmax(0,1fr))] text-center text-[11px] font-bold uppercase tracking-wide text-[#9a9aa6]" aria-hidden>
+                  {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => <span key={d} className="py-1">{d}</span>)}
+                </div>
+                <div className="grid grid-cols-[repeat(7,minmax(0,1fr))] gap-0.5 sm:gap-1">
+                  {Array.from({ length: blanks }, (_, i) => <span key={`b${i}`} />)}
+                  {Array.from({ length: dim }, (_, i) => i + 1).map((day) => {
+                    const list = charges.get(day) ?? [];
+                    const date = new Date(y, m, day);
+                    const isToday = isCur && day === today.getDate();
+                    const isPast = date < startOfDay(today);
+                    const isSelected = interactive && day === selectedDay;
+                    const dayTotal = sumOccurrences(list);
+                    return (
+                      <button key={day} type="button" tabIndex={interactive ? undefined : -1}
+                        onClick={() => {
+                          if (!interactive) return;
+                          setSelectedDay(day);
+                          // Día con varios cobros: se expande sobre
+                          // el calendario, como en el vídeo de Rema.
+                          setExpandedDay(day);
+                        }}
+                        aria-label={`Día ${day}${list.length ? `, ${list.length} ${list.length === 1 ? "cobro" : "cobros"} por ${fmt(dayTotal)}${isPast ? ", ya cobrados" : ""}` : ", sin cobros"}${isToday ? ", hoy" : ""}`}
+                        aria-pressed={isSelected}
+                        aria-expanded={interactive && expandedDay === day}
+                        className={`spring relative flex min-h-[72px] min-w-0 flex-col items-center gap-0.5 overflow-hidden rounded-2xl px-0.5 pb-1.5 pt-1.5 sm:min-h-[86px] ${isSelected ? "bg-[var(--accent)]/14 shadow-sm ring-2 ring-[var(--accent)]" : ""}`}>
+                        {list.length > 0 ? (
+                          <span className={`absolute left-1 top-1 z-10 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-0.5 text-[10px] font-black ring-1 ring-black/5 ${isToday ? "today-ring bg-[var(--accent)] text-white" : "bg-white/90 text-[#6e6e7e]"}`}>{day}</span>
+                        ) : (
+                          <span className={`flex h-6 w-6 items-center justify-center rounded-full text-sm font-bold ${isToday ? "today-ring bg-[var(--accent)] text-white" : isPast ? "text-[#b0b0ba]" : ""}`}>{day}</span>
+                        )}
+                        <span className="relative mt-0.5 flex h-[38px] items-center justify-center">
+                          {list[0] && (
+                            <SubIcon sub={list[0].sub} size={36} dimmed={isPast} pop={interactive}
+                              delay={Math.min(460, 60 + (blanks + day) * 16)}
+                              rot={((day * 37) % 15) - 7} />
+                          )}
+                          {list.length > 1 && (
+                            <span className="absolute -right-2.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#101018] px-0.5 text-[9px] font-black text-white ring-2 ring-[#fdfdf8]">
+                              +{list.length - 1}
+                            </span>
+                          )}
+                        </span>
+                        {list.length > 0 && <span className={`max-w-full truncate text-[9px] font-bold leading-none ${isPast ? "text-[#b0b0ba]" : "text-[#6e6e7e]"}`}>{fmt(dayTotal)}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <p className="mt-2 text-center text-xs text-[#9a9aa6]">Desliza para pasar la hoja · Toca un día para ver sus cobros</p>
+      </>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-40 bg-[var(--bg)]" style={{ height: "env(safe-area-inset-top)" }} />
       <main className="mx-auto w-full min-w-0 max-w-3xl px-3 pb-44 pt-3 sm:px-6">
+        {updateAvailable && (
+          <div role="status" className="anim-island fixed left-1/2 top-3 z-[61] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center justify-center gap-3 rounded-full bg-[#0a84ff] px-5 py-3 text-center text-sm font-semibold text-white shadow-2xl">
+            <span>Hay una versión nueva de la app</span>
+            <button type="button" className="spring shrink-0 font-extrabold underline"
+              onClick={() => window.location.reload()}>
+              Actualizar
+            </button>
+          </div>
+        )}
         {notice && (
           <div role="status" className="anim-island fixed left-1/2 top-3 z-[60] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center justify-center gap-3 rounded-full bg-[#101018] px-5 py-3 text-center text-sm font-semibold text-white shadow-2xl">
             <span>{notice.msg}</span>
@@ -443,57 +574,12 @@ export function App() {
             Sin conexión: estás viendo la última copia guardada en este dispositivo. Los cambios necesitan conexión.
           </p>
         )}
-        {tab === "home" && !query.isPending && (!query.isError || offline) && subs.length === 0 && (
-          <div key="onboarding" className="anim-tab">
-            <section aria-label="Empieza aquí" className="relative overflow-hidden rounded-[32px] bg-[#101018] p-6 text-white shadow-2xl">
-              <div aria-hidden className="absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[#0a84ff]/35 blur-3xl" />
-              <div aria-hidden className="absolute -bottom-24 left-10 h-48 w-48 rounded-full bg-[#bf5af2]/30 blur-3xl" />
-              <div className="relative">
-                <h1 className="text-3xl font-extrabold tracking-tight">Tus cobros, en un calendario</h1>
-                <p className="mt-2 max-w-md text-sm leading-relaxed text-white/65">
-                  Añade un servicio con su importe y el día que te lo cobran. Aparecerá en el calendario y sabrás cuánto te queda por pagar cada mes.
-                </p>
-                <ol className="mt-5 space-y-2.5 text-sm">
-                  {["Toca un servicio de abajo (o añade otro)", "Pon el importe y el día de cobro: solo eso", "Mira el calendario y el total que queda por pagar"].map((step, i) => (
-                    <li key={step} className="flex items-center gap-3">
-                      <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/14 font-extrabold">{i + 1}</span>
-                      <span className="text-white/85">{step}</span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            </section>
-
-            <section aria-label="Servicios frecuentes" className="mt-4 rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
-              <h2 className="text-lg font-extrabold">¿Cuál añades primero?</h2>
-              <div className="mt-4">
-                <BankImport subs={subs} today={today} fmt={fmt} prominent
-                  onAddPreset={(preset, amountCents) => setSheet({ mode: "add", presetDay: null, preset, presetAmountCents: amountCents })} />
-              </div>
-              <p className="mb-3 mt-5 text-sm font-semibold text-[var(--dim)]">O elige un servicio típico (ya trae su logo):</p>
-              <PresetPicker onPick={(preset) => openAdd(preset)} fmt={fmt} />
-              <p className="mt-2 text-xs text-[var(--dim)]">Precios orientativos en España: revísalos al añadir, porque cambian según el plan.</p>
-              <button type="button" onClick={() => openAdd()}
-                className="spring mt-5 w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white shadow-lg shadow-[#0a84ff]/35"
-                aria-label="Añadir otro servicio">
-                + Añadir otro servicio
-              </button>
-              <button type="button" onClick={() => setTab("manage")} className="spring mt-3 w-full py-1 text-sm font-semibold text-[var(--accent)]">
-                O importa tus suscripciones desde un CSV
-              </button>
-              <p className="mt-3 text-center text-xs leading-relaxed text-[var(--dim)]">
-                Los avisos de cobro se ven dentro de la app; para que te avise el móvil, podrás añadir un recordatorio a tu calendario desde la ficha de cada servicio.
-              </p>
-            </section>
-          </div>
-        )}
-
-        {tab === "home" && (query.isPending || (query.isError && !offline) || subs.length > 0) && (
+        {tab === "home" && (
           <div key="home" className="anim-tab flex min-w-0 flex-col [&>*]:min-w-0">
             {/* Panel principal, como la captura Renewly: título
                 centrado, campana y +, importe grande y debajo
                 «Queda por pagar este mes», sobre crema. */}
-            <section aria-label="Resumen" className="order-1 overflow-hidden rounded-[32px] bg-[#f7f1e8] p-4 text-[#17172a] shadow-sm sm:p-6">
+            <section aria-label="Resumen" className="anim-rise order-1 overflow-hidden rounded-[32px] bg-[#f7f1e8] p-4 text-[#17172a] shadow-sm sm:p-6">
               <div className="grid grid-cols-[44px_1fr_auto] items-center gap-2">
                 <button type="button" onClick={() => setTab("manage")}
                   className="spring flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-sm"
@@ -537,7 +623,8 @@ export function App() {
 
               <AnimatedMoney cents={headlineCents} currency={currency}
                 className="mt-3 block text-center text-[56px] font-extrabold leading-none tracking-tight" />
-              <p className="mt-2 text-center text-[15px] font-medium text-[#7a7a8c]">{headlineLabel}</p>
+              <p key={headlineLabel} className="anim-label mt-2 text-center text-[15px] font-medium text-[#7a7a8c]">{headlineLabel}</p>
+              <p className="mt-1 text-center text-[11px] font-medium text-[#b0b0ba]">Versión {APP_VERSION}</p>
 
               <div className="mt-5 flex justify-center">
                 <div className="flex gap-1 rounded-full bg-white p-1 shadow-sm" role="group" aria-label="Periodo">
@@ -738,31 +825,26 @@ export function App() {
             )}
 
             {/* Calendario */}
-            <section aria-label="Calendario de cobros" className="calendar-paper relative order-2 mt-5 rounded-b-[28px] rounded-t-lg p-4 pt-7 text-[#14141c] [perspective:1400px] sm:p-5 sm:pt-8">
+            <section aria-label="Calendario de cobros" className="calendar-paper anim-rise relative order-2 mt-5 select-none rounded-b-[28px] rounded-t-lg p-4 pt-7 text-[#14141c] [perspective:1400px] [touch-action:pan-y] sm:p-5 sm:pt-8"
+              style={{ animationDelay: "120ms" }}
+              onPointerDown={onPagePointerDown}
+              onPointerMove={onPagePointerMove}
+              onPointerUp={(e) => endPageGesture(e, false)}
+              onPointerCancel={(e) => endPageGesture(e, true)}
+              onClickCapture={(e) => {
+                if (Date.now() < suppressPageClickUntil.current) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }
+              }}>
               <div aria-hidden className="absolute -top-3.5 left-0 right-0 flex justify-around px-5">
                 {Array.from({ length: 11 }, (_, i) => (
                   <span key={i} className="calendar-ring block h-8 w-[9px] rounded-full" />
                 ))}
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-2xl font-extrabold tracking-tight">
-                  {monthName(view.y, view.m).split(" ")[0]}{" "}
-                  <span className="font-bold text-[#9a9aa6]">{view.y}</span>
-                </h2>
-                <div className="flex items-center gap-1.5">
-                  {!isCurrentMonth && (
-                    <button type="button" onClick={goToday} className="spring min-h-11 rounded-full bg-black/5 px-4 text-sm font-semibold text-[var(--accent)]">Hoy</button>
-                  )}
-                  <button type="button" onClick={() => moveMonth(-1)} aria-label="Mes anterior" className="spring flex h-11 w-11 items-center justify-center rounded-full bg-black/5"><Chevron dir="left" /></button>
-                  <button type="button" onClick={() => moveMonth(1)} aria-label="Mes siguiente" className="spring flex h-11 w-11 items-center justify-center rounded-full bg-black/5"><Chevron dir="right" /></button>
-                </div>
-              </div>
-
-              {/* La hoja sigue al dedo: se desplaza, gira como papel
-                  y se le nota la sombra; al soltar voltea de mes o
-                  vuelve con muelle. */}
+              <div className="relative">
               <div key={`${view.y}-${view.m}`}
-                className={`relative select-none ${direction === 1 ? "anim-month-next" : "anim-month-prev"} [touch-action:pan-y]`}
+                className="relative"
                 style={{
                   transform: dragX !== 0
                     ? `translateX(${dragX * 0.62}px) rotateY(${Math.max(-16, Math.min(16, dragX * -0.055))}deg) rotateZ(${dragX * 0.006}deg) scale(${1 - Math.min(0.035, Math.abs(dragX) / 4200)})`
@@ -774,63 +856,29 @@ export function App() {
                       ? "transform 0.19s ease-in, opacity 0.19s ease-in"
                       : "transform 0.46s cubic-bezier(0.34, 1.45, 0.64, 1), opacity 0.3s ease",
                   opacity: turningPage ? 0.25 : dragX !== 0 ? 1 - Math.min(0.16, Math.abs(dragX) / 900) : undefined,
-                }}
-                onPointerDown={onPagePointerDown}
-                onPointerMove={onPagePointerMove}
-                onPointerUp={(e) => endPageGesture(e, false)}
-                onPointerCancel={(e) => endPageGesture(e, true)}
-                onClickCapture={(e) => {
-                  if (Date.now() < suppressPageClickUntil.current) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }
                 }}>
-                <div aria-hidden
-                  className={`pointer-events-none absolute -inset-2 z-10 rounded-[24px] ${dragX < 0 ? "page-turn-shade" : "page-turn-shade-prev"}`}
-                  style={{ opacity: Math.min(1, Math.abs(dragX) / 130) }} />
-                <div className="mt-4 grid grid-cols-[repeat(7,minmax(0,1fr))] text-center text-[11px] font-bold uppercase tracking-wide text-[#9a9aa6]" aria-hidden>
-                  {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => <span key={d} className="py-1">{d}</span>)}
-                </div>
-                <div className="grid grid-cols-[repeat(7,minmax(0,1fr))] gap-0.5 sm:gap-1">
-                  {Array.from({ length: blanks }, (_, i) => <span key={`b${i}`} />)}
-                  {Array.from({ length: dim }, (_, i) => i + 1).map((day) => {
-                    const list = chargesByDay.get(day) ?? [];
-                    const date = new Date(view.y, view.m, day);
-                    const isToday = isCurrentMonth && day === today.getDate();
-                    const isPast = date < startOfDay(today);
-                    const isSelected = day === selectedDay;
-                    const dayTotal = sumOccurrences(list);
-                    return (
-                      <button key={day} type="button"
-                        onClick={() => {
-                          setSelectedDay(day);
-                          // Día con varios cobros: se expande sobre
-                          // el calendario, como en el vídeo de Rema.
-                          setExpandedDay(list.length >= 2 ? day : null);
-                        }}
-                        aria-label={`Día ${day}${list.length ? `, ${list.length} ${list.length === 1 ? "cobro" : "cobros"} por ${fmt(dayTotal)}${isPast ? ", ya cobrados" : ""}` : ", sin cobros"}${isToday ? ", hoy" : ""}`}
-                        aria-pressed={isSelected}
-                        aria-expanded={expandedDay === day}
-                        className={`spring flex min-h-[72px] min-w-0 flex-col items-center gap-1 overflow-hidden rounded-2xl px-0.5 pb-1.5 pt-1.5 sm:min-h-[86px] ${isSelected ? "bg-[var(--accent)]/14 shadow-sm ring-2 ring-[var(--accent)]" : ""}`}>
-                        <span className={`flex h-6 w-6 items-center justify-center rounded-full text-sm font-bold ${isToday ? "today-ring bg-[var(--accent)] text-white" : isPast ? "text-[#b0b0ba]" : ""}`}>{day}</span>
-                        <span className="relative flex h-[26px] items-center justify-center">
-                          {list[0] && <SubIcon sub={list[0].sub} size={24} dimmed={isPast} />}
-                          {list.length > 1 && (
-                            <span className="absolute -right-3 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#101018] px-0.5 text-[9px] font-black text-white ring-2 ring-[#fdfdf8]">
-                              +{list.length - 1}
-                            </span>
-                          )}
-                        </span>
-                        {list.length > 0 && <span className={`max-w-full truncate text-[9px] font-bold leading-none ${isPast ? "text-[#b0b0ba]" : "text-[#6e6e7e]"}`}>{fmt(dayTotal)}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
+                {renderSheet(view.y, view.m, true)}
               </div>
-              <p className="mt-2 text-center text-xs text-[#9a9aa6]">Desliza para pasar la hoja · Toca un día para ver sus cobros</p>
+              {rolling && (
+                <>
+                  <div key={`roll-${rolling.key}`} aria-hidden
+                    className={`calendar-paper pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-b-[20px] ${rolling.dir === 1 ? "anim-roll-up" : "anim-roll-down"}`}>
+                    <div className={rolling.dir === 1 ? "anim-roll-content-up" : "anim-roll-content-down"}>
+                      {renderSheet(rolling.y, rolling.m, false)}
+                    </div>
+                    <div aria-hidden className="pointer-events-none absolute inset-0"
+                      style={{ background: rolling.dir === 1
+                        ? "linear-gradient(to top, rgba(60,45,20,0.28), rgba(60,45,20,0) 26%)"
+                        : "linear-gradient(to bottom, rgba(60,45,20,0.28), rgba(60,45,20,0) 26%)" }} />
+                  </div>
+                  <div key={`cyl-${rolling.key}`} aria-hidden
+                    className={`roll-cylinder pointer-events-none absolute -inset-x-1 z-40 ${rolling.dir === 1 ? "anim-roll-edge-up" : "anim-roll-edge-down"}`} />
+                </>
+              )}
+              </div>
 
               {/* Día expandido sobre el calendario */}
-              {expandedDay !== null && (chargesByDay.get(expandedDay)?.length ?? 0) >= 2 && (() => {
+              {expandedDay !== null && (() => {
                 const list = chargesByDay.get(expandedDay) ?? [];
                 const date = new Date(view.y, view.m, expandedDay);
                 const origin = expandedDayOrigin(expandedDay, blanks);
@@ -844,7 +892,7 @@ export function App() {
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <h3 className="text-base font-extrabold leading-snug">
-                          {list.length} suscripciones
+                          {list.length === 0 ? "Sin cobros" : list.length === 1 ? "1 suscripción" : `${list.length} suscripciones`}
                           <span className="font-semibold text-white/55">
                             {" — "}{date.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}
                           </span>
@@ -859,6 +907,12 @@ export function App() {
                         <Icon path="M6 6l12 12M18 6L6 18" size={16} />
                       </button>
                     </div>
+                    {list.length === 0 && (
+                      <button type="button" onClick={() => { setExpandedDay(null); openAdd(undefined, expandedDay); }}
+                        className="spring mt-3 rounded-2xl bg-white/12 py-3 font-bold">
+                        + Añadir una suscripción este día
+                      </button>
+                    )}
                     <ul className="mt-2 min-h-0 flex-1 space-y-0.5 overflow-y-auto">
                       {list.map((occ, idx) => (
                         <li key={`${occ.sub.id}-${idx}`} className="anim-rise" style={{ animationDelay: `${90 + idx * 60}ms` }}>
@@ -956,22 +1010,9 @@ export function App() {
                 <p className="text-[var(--dim)]">No se pudieron cargar las suscripciones.</p>
                 <button type="button" onClick={() => query.refetch()} className="spring mt-3 rounded-full bg-[var(--accent)] px-5 py-2 font-semibold text-white">Reintentar</button>
               </div>
-            ) : subs.length === 0 ? (
-              <section className="anim-rise order-7 mt-6 rounded-[28px] bg-[var(--surface)] p-6 text-center shadow-sm">
-                <h2 className="text-xl font-extrabold">Aún no hay suscripciones</h2>
-                <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--dim)]">
-                  Añade tus servicios y aparecerán en el calendario el día que te cobran, con avisos, presupuesto y análisis de gasto.
-                </p>
-                <div className="mt-5 text-left">
-                  <PresetPicker onPick={(preset) => openAdd(preset)} fmt={fmt} />
-                </div>
-                <button type="button" onClick={() => setTab("manage")} className="spring mt-5 text-sm font-semibold text-[var(--accent)]">
-                  O importa un archivo CSV desde Gestionar
-                </button>
-              </section>
             ) : (
               <>
-                <section aria-label="Próximos cobros" className="order-7 mt-6">
+                <section aria-label="Próximos cobros" className="anim-rise order-7 mt-6" style={{ animationDelay: "180ms" }}>
                   <SectionTitle action={
                     <div className="flex gap-1 rounded-full bg-[var(--surface-2)] p-1" role="group" aria-label="Ordenar próximos cobros">
                       <button type="button" onClick={() => setSort("date")} aria-pressed={sort === "date"}
@@ -982,7 +1023,7 @@ export function App() {
                   }>Próximos</SectionTitle>
                   <ul className="mt-2 overflow-hidden rounded-[28px] bg-[var(--surface)] shadow-sm">
                     {displayedUpcoming.map((occ, idx) => (
-                      <li key={`${occ.sub.id}-${dateKey(occ.date)}`} className={idx > 0 ? "border-t border-[var(--border)]" : ""}>
+                      <li key={`${occ.sub.id}-${dateKey(occ.date)}`} className={`anim-rise ${idx > 0 ? "border-t border-[var(--border)]" : ""}`} style={{ animationDelay: `${220 + idx * 55}ms` }}>
                         <button type="button" onClick={() => setDetail(occ.sub)}
                           className="spring flex w-full items-center gap-3 px-4 py-3 text-left"
                           aria-label={`Ver ficha de ${occ.sub.name}, próximo cobro ${relativeDay(occ.date, today)}, ${fmt(occ.amountCents)}`}>
@@ -1025,6 +1066,50 @@ export function App() {
                   </button>
                 )}
               </>
+            )}
+            {!query.isPending && (!query.isError || offline) && subs.length === 0 && (
+            <div key="onboarding" className="anim-tab order-[13] mt-4">
+            <section aria-label="Empieza aquí" className="relative overflow-hidden rounded-[32px] bg-[#101018] p-6 text-white shadow-2xl">
+              <div aria-hidden className="absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[#0a84ff]/35 blur-3xl" />
+              <div aria-hidden className="absolute -bottom-24 left-10 h-48 w-48 rounded-full bg-[#bf5af2]/30 blur-3xl" />
+              <div className="relative">
+                <h1 className="text-3xl font-extrabold tracking-tight">Tus cobros, en un calendario</h1>
+                <p className="mt-2 max-w-md text-sm leading-relaxed text-white/65">
+                  Añade un servicio con su importe y el día que te lo cobran. Aparecerá en el calendario y sabrás cuánto te queda por pagar cada mes.
+                </p>
+                <ol className="mt-5 space-y-2.5 text-sm">
+                  {["Toca un servicio de abajo (o añade otro)", "Pon el importe y el día de cobro: solo eso", "Mira el calendario y el total que queda por pagar"].map((step, i) => (
+                    <li key={step} className="flex items-center gap-3">
+                      <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/14 font-extrabold">{i + 1}</span>
+                      <span className="text-white/85">{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </section>
+
+            <section aria-label="Servicios frecuentes" className="mt-4 rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+              <h2 className="text-lg font-extrabold">¿Cuál añades primero?</h2>
+              <div className="mt-4">
+                <BankImport subs={subs} today={today} fmt={fmt} prominent
+                  onAddPreset={(preset, amountCents) => setSheet({ mode: "add", presetDay: null, preset, presetAmountCents: amountCents })} />
+              </div>
+              <p className="mb-3 mt-5 text-sm font-semibold text-[var(--dim)]">O elige un servicio típico (ya trae su logo):</p>
+              <PresetPicker onPick={(preset) => openAdd(preset)} fmt={fmt} />
+              <p className="mt-2 text-xs text-[var(--dim)]">Precios orientativos en España: revísalos al añadir, porque cambian según el plan.</p>
+              <button type="button" onClick={() => openAdd()}
+                className="spring mt-5 w-full rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white shadow-lg shadow-[#0a84ff]/35"
+                aria-label="Añadir otro servicio">
+                + Añadir otro servicio
+              </button>
+              <button type="button" onClick={() => setTab("manage")} className="spring mt-3 w-full py-1 text-sm font-semibold text-[var(--accent)]">
+                O importa tus suscripciones desde un CSV
+              </button>
+              <p className="mt-3 text-center text-xs leading-relaxed text-[var(--dim)]">
+                Los avisos de cobro se ven dentro de la app; para que te avise el móvil, podrás añadir un recordatorio a tu calendario desde la ficha de cada servicio.
+              </p>
+            </section>
+          </div>
             )}
           </div>
         )}

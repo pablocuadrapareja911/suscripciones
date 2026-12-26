@@ -1,33 +1,46 @@
 // Piezas visuales compartidas.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Currency } from "./types";
 import { fmtFor } from "./lib";
 import { resolveLogo, type LogoDef } from "./logos";
 
 export function AnimatedMoney({ cents, currency, className }: { cents: number; currency: Currency; className?: string }) {
   const fmt = fmtFor(currency);
-  const [shown, setShown] = useState(cents);
-  const prev = useRef(cents);
+  // Rodillo de dígitos como en el vídeo de Rema: cada cifra gira en
+  // vertical hasta su valor, la coma y el símbolo quedan fijos y no
+  // se cuentan todos los importes intermedios. Al abrir parte de 0.
+  const [shown, setShown] = useState(0);
   useEffect(() => {
-    const from = prev.current;
-    prev.current = cents;
-    if (from === cents || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setShown(cents);
-      return;
-    }
-    let t0: number | null = null;
-    let raf = 0;
-    const tick = (t: number) => {
-      if (t0 === null) t0 = t;
-      const p = Math.max(0, Math.min(1, (t - t0) / 760));
-      const eased = 1 - Math.pow(1 - p, 4);
-      setShown(Math.round(from + (cents - from) * eased));
-      if (p < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const id = window.requestAnimationFrame(() => setShown(cents));
+    return () => window.cancelAnimationFrame(id);
   }, [cents]);
-  return <span className={className} style={{ fontVariantNumeric: "tabular-nums" }}>{fmt(shown)}</span>;
+  const text = fmt(shown);
+  const chars = [...text];
+  const digitTotal = chars.filter((c) => /\d/.test(c)).length;
+  let digitSeen = 0;
+  return (
+    <span className={className} role="text" aria-label={fmt(cents)}
+      style={{ fontVariantNumeric: "tabular-nums" }}>
+      {chars.map((c, i) => {
+        if (!/\d/.test(c)) return <span key={i} aria-hidden>{c}</span>;
+        digitSeen += 1;
+        const fromRight = digitTotal - digitSeen;
+        return (
+          <span key={i} aria-hidden className="digit-window">
+            <span className="digit-col"
+              style={{
+                transform: `translateY(-${Number(c)}em)`,
+                transitionDelay: `${fromRight * 45}ms`,
+              }}>
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
+                <span key={d} className="digit-cell">{d}</span>
+              ))}
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
 }
 
 /** Baldosa con el pictograma de un logo integrado. */
@@ -40,9 +53,9 @@ export function LogoTile({ logo, size = 34 }: { logo: LogoDef; size?: number }) 
   );
 }
 
-export function SubIcon({ sub, size = 34, dimmed = false, delay = 0 }: {
+export function SubIcon({ sub, size = 34, dimmed = false, delay = 0, rot = 0, pop = true }: {
   sub: { name: string; color: string; logoKey?: string | null; logoUrl?: string | null };
-  size?: number; dimmed?: boolean; delay?: number;
+  size?: number; dimmed?: boolean; delay?: number; rot?: number; pop?: boolean;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
   const words = sub.name.trim().split(/\s+/).filter(Boolean);
@@ -55,14 +68,15 @@ export function SubIcon({ sub, size = 34, dimmed = false, delay = 0 }: {
   return (
     <span
       aria-hidden
-      className="anim-pop relative inline-flex shrink-0 items-center justify-center font-bold text-white"
+      className={`${pop ? "anim-pop " : ""}relative inline-flex shrink-0 items-center justify-center font-bold text-white`}
       style={{
         width: size, height: size, borderRadius: size * 0.3,
         background: customUrl ? "var(--surface-2)" : logo ? logo.bg : `linear-gradient(145deg, ${sub.color}, ${sub.color}bb)`,
         fontSize: size * (initials.length > 1 ? 0.34 : 0.46), letterSpacing: "-0.02em", opacity: dimmed ? 0.62 : 1,
         boxShadow: dimmed ? "none" : `0 4px 12px ${shadowColor}55`,
         animationDelay: `${delay}ms`,
-      }}
+        "--pop-rot": `${rot}deg`,
+      } as CSSProperties}
     >
       {customUrl ? (
         <img src={customUrl} alt="" className="h-full w-full object-cover"
