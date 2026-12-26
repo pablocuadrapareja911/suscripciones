@@ -33,15 +33,100 @@ export const SERVER_ORIGIN: string = (() => {
 
 const TOKEN_KEY = "suscripciones-session-token";
 export const SESSION_EXPIRED_EVENT = "suscripciones:session-expired";
+/** La sesión dura 90 días (decisión 2 de Pablo), también en el móvil. */
+export const SESSION_TTL_SECONDS = 90 * 86_400;
+
+// El token se guarda en localStorage y, de espejo, en una cookie de
+// 90 días del mismo origen. En el iPhone, Safari y la web de
+// pantalla de inicio tienen almacenamientos separados y Safari
+// puede limpiar el almacenamiento de un sitio que no se visita;
+// si un almacén desaparece pero el otro sigue, la sesión se
+// recupera sola en vez de pedir la contraseña otra vez. La cookie
+// es del mismo origen que localStorage (mismo nivel de exposición)
+// y solo viaja a GitHub Pages, nunca al servidor de acciones.
+const cookiePath = (): string => {
+  try {
+    return window.location.pathname.startsWith("/suscripciones")
+      ? "/suscripciones" : "/";
+  } catch { return "/"; }
+};
+const readTokenCookie = (): string | null => {
+  try {
+    if (typeof document === "undefined") return null;
+    for (const part of document.cookie.split(";")) {
+      const [name, ...rest] = part.trim().split("=");
+      if (name === TOKEN_KEY && rest.length > 0) {
+        return decodeURIComponent(rest.join("=")) || null;
+      }
+    }
+  } catch { /* sin cookies */ }
+  return null;
+};
+const writeTokenCookie = (token: string | null) => {
+  try {
+    if (typeof document === "undefined") return;
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    for (const path of new Set([cookiePath(), "/"])) {
+      document.cookie = token
+        ? `${TOKEN_KEY}=${encodeURIComponent(token)}; Max-Age=${SESSION_TTL_SECONDS}; Path=${path}; SameSite=Lax${secure}`
+        : `${TOKEN_KEY}=; Max-Age=0; Path=${path}; SameSite=Lax${secure}`;
+    }
+  } catch { /* sin cookies: queda localStorage */ }
+};
+
+/**
+ * Pide al navegador que no limpie el almacenamiento de la app
+ * (Safari/iPhone lo borra de sitios sin uso si no es persistente;
+ * la web de pantalla de inicio ya es persistente). Sin promesas:
+ * si el navegador dice que no, se sigue igual.
+ */
+export const requestPersistentStorage = (): void => {
+  try {
+    void navigator.storage?.persist?.().catch(() => false);
+  } catch { /* navegador viejo */ }
+};
 
 export const getSessionToken = (): string | null => {
-  try { return window.localStorage.getItem(TOKEN_KEY); } catch { return null; }
-};
-export const setSessionToken = (token: string | null) => {
   try {
-    if (token) window.localStorage.setItem(TOKEN_KEY, token);
-    else window.localStorage.removeItem(TOKEN_KEY);
-  } catch { /* sin almacenamiento: la sesión dura lo que dure la pestaña */ }
+    const stored = window.localStorage.getItem(TOKEN_KEY);
+    if (stored) return stored;
+  } catch { /* sigue con la cookie */ }
+  const fromCookie = readTokenCookie();
+  if (fromCookie) {
+    // Rehidratar localStorage para la próxima apertura.
+    try { window.localStorage.setItem(TOKEN_KEY, fromCookie); } catch { /* nada */ }
+    return fromCookie;
+  }
+  return null;
+};
+
+/** Devuelve si el token quedó guardado en algún almacén. */
+export const setSessionToken = (token: string | null): boolean => {
+  let saved = false;
+  try {
+    if (token) {
+      try {
+        window.localStorage.setItem(TOKEN_KEY, token);
+      } catch {
+        // Almacenamiento lleno (el origen github.io se comparte con
+        // las demás webs de Pablo): la sesión manda sobre la copia
+        // sin conexión y el borrador, se liberan y se reintenta.
+        window.localStorage.removeItem("subs-cache-v2");
+        window.localStorage.removeItem("sub-draft-v2");
+        window.localStorage.setItem(TOKEN_KEY, token);
+      }
+      saved = true;
+    } else {
+      window.localStorage.removeItem(TOKEN_KEY);
+      saved = true;
+    }
+  } catch { /* queda la cookie */ }
+  writeTokenCookie(token);
+  if (token) {
+    requestPersistentStorage();
+    if (readTokenCookie() === token) saved = true;
+  }
+  return saved;
 };
 
 export class ApiError extends Error {
@@ -96,28 +181,93 @@ export const unwrapServerBody = (body: unknown): unknown => {
 const unwrap = unwrapServerBody;
 
 // Acciones que no necesitan sesión (si fallan con 401 no es que la
-// sesión haya caducado: es que los datos no son correctos).
+// sesión haya caducada: es que los datos no son correctos).
 const PUBLIC_ACTIONS = new Set([
   "register", "login", "requestPasswordReset", "resetPassword",
-  "verifyEmailCode", "resendEmailVerification",
 ]);
 
 // Acciones donde un 401 significa «contraseña/código mal», no sesión
 // caducada: equivocarse al teclear en Cuenta no debe expulsar a
-// nadie. El servidor nuevo lo dice con code:"invalid_credentials" y
-// el de sesión con code:"session_expired"; esta lista cubre además
-// un servidor viejo que aún no mande código.
+// nadie. El servidor lo dice con code:"invalid_credentials" y el de
+// sesión con code:"session_expired"; esta lista cubre además un
+// servidor viejo que aún no mande código.
 const CREDENTIAL_ACTIONS = new Set([
   "changePassword", "setupTwoFactor", "enableTwoFactor",
   "disableTwoFactor", "deleteAccount", "verifySettingsEmail",
   "logoutAllSessions", "regenerateRecoveryCodes",
+  "verifyEmailCode", "resendEmailVerification",
+]);
+
+/**
+ * ¿Este 401 confirma que la sesión ya no vale? Solo entonces se
+ * borra el token y se expulsa (fallo real de Pablo, 26/12/2026:
+ * «cada dos por tres me saca la sesión iniciada»; la 1.0.3 borraba
+ * el token ante CUALQUIER 401 que no fuera de entrar/registrarse,
+ * incluido equivocarse con la contraseña en Cuenta, y la primera
+ * 1.0.4 ante cualquier 401 sin código).
+ *
+ * Reglas: hace falta un 401, haber mandado token, y que el servidor
+ * lo diga con code:"session_expired". Sin código (servidor viejo)
+ * solo vale si el mensaje es el de sesión caducada y la acción no
+ * es de credenciales. Todo lo demás —contraseña o código mal,
+ * errores 5xx, red, timeout, servidor dormido o desplegándose—
+ * NUNCA cierra la sesión ni borra el token.
+ */
+export function isConfirmedSessionExpired(
+  action: string, status: number, code: string,
+  message: string | null, hadToken: boolean,
+): boolean {
+  if (status !== 401 || !hadToken) return false;
+  if (PUBLIC_ACTIONS.has(action)) return false;
+  if (code === "session_expired") return true;
+  if (code) return false; // invalid_credentials u otro: no es la sesión
+  if (CREDENTIAL_ACTIONS.has(action)) return false;
+  return /sesión ha caducado|inicia sesión para continuar/i.test(message ?? "");
+}
+
+/** Fallo temporal: merece reintento en acciones de solo lectura. */
+export const isTransientStatus = (status: number): boolean =>
+  status === 408 || status === 429 || status >= 500;
+
+// Acciones de solo lectura: reintentarlas tras un 502/503 (Render
+// despertando o desplegando) o un corte de red es seguro y evita
+// que abrir la app con el servidor dormido parezca un cierre.
+const SAFE_RETRY_ACTIONS = new Set([
+  "me", "listHouseholds", "listSubscriptions", "listTrash",
+  "listExtras", "getSettings", "exportBackup",
 ]);
 
 /**
  * Llama a una acción del servidor. Nunca rompe la pantalla: cualquier
- * fallo sale como ApiError con un mensaje claro en español.
+ * fallo sale como ApiError con un mensaje claro en español. Un fallo
+ * temporal (red, timeout, 408/429/5xx, Render despertando o
+ * desplegando) jamás borra el token; en acciones de solo lectura se
+ * reintenta dos veces antes de rendirse.
  */
-export async function callAction<T>(action: string, args: Record<string, unknown> = {}): Promise<T> {
+export async function callAction<T>(
+  action: string,
+  args: Record<string, unknown> = {},
+  opts: { retryDelaysMs?: number[] } = {},
+): Promise<T> {
+  const delays = SAFE_RETRY_ACTIONS.has(action)
+    ? (opts.retryDelaysMs ?? [1_500, 4_000]) : [];
+  let lastError: ApiError | null = null;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    if (attempt > 0) {
+      await new Promise((r) => window.setTimeout(r, delays[attempt - 1]));
+    }
+    try {
+      return await callActionOnce<T>(action, args);
+    } catch (e) {
+      lastError = e instanceof ApiError ? e : new ApiError(String(e));
+      const transient = lastError.status === 0 || isTransientStatus(lastError.status);
+      if (!transient || attempt === delays.length) throw lastError;
+    }
+  }
+  throw lastError ?? new ApiError("No se ha podido completar.");
+}
+
+async function callActionOnce<T>(action: string, args: Record<string, unknown>): Promise<T> {
   const token = getSessionToken();
   const payload: Record<string, unknown> = { ...args };
   if (token && payload.sessionToken === undefined) payload.sessionToken = token;
@@ -155,14 +305,10 @@ export async function callAction<T>(action: string, args: Record<string, unknown
   if (!response.ok || errorMessage(body)) {
     const serverMsg = errorMessage(body);
     const code = errorCode(body);
-    const sessionExpired = response.status === 401
-      && !PUBLIC_ACTIONS.has(action)
-      && code !== "invalid_credentials"
-      && (code === "session_expired" || !CREDENTIAL_ACTIONS.has(action));
-    if (sessionExpired) {
+    if (isConfirmedSessionExpired(action, response.status, code, serverMsg, Boolean(token))) {
       setSessionToken(null);
       try { window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT)); } catch { /* nada */ }
-      throw new ApiError("Tu sesión ha caducado. Entra otra vez, por favor.", 401, code || "unauthorized");
+      throw new ApiError("Tu sesión ha caducado. Entra otra vez, por favor.", 401, "session_expired");
     }
     if (response.status === 401 && serverMsg) {
       throw new ApiError(serverMsg, 401, code || "invalid_credentials");
@@ -175,8 +321,11 @@ export async function callAction<T>(action: string, args: Record<string, unknown
         response.status, code || "unknown_action",
       );
     }
-    if (response.status >= 500) {
-      throw new ApiError(serverMsg ?? "El servidor ha tenido un problema. Vuelve a intentarlo en un momento.", response.status, code);
+    if (isTransientStatus(response.status)) {
+      throw new ApiError(
+        serverMsg ?? "El servidor está despertando o ha tenido un problema temporal. Tu sesión sigue guardada; vuelve a intentarlo en un momento.",
+        response.status, code,
+      );
     }
     throw new ApiError(serverMsg ?? "No se ha podido completar. Revisa los datos y vuelve a intentarlo.", response.status, code);
   }

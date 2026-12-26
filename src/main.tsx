@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { AuthLoading, AuthProvider, AuthScreen, useAuth } from "./auth";
+import { AuthLoading, AuthProvider, AuthScreen, SessionUnreachable, useAuth } from "./auth";
 import { OtaBanner } from "./ota-native";
 import "./theme.css";
 
@@ -23,6 +23,7 @@ const queryClient = new QueryClient({
 function Gate() {
   const { status } = useAuth();
   if (status === "loading") return <AuthLoading />;
+  if (status === "unreachable") return <SessionUnreachable />;
   if (status === "out") return <AuthScreen />;
   return <App />;
 }

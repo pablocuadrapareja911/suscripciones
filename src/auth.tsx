@@ -23,7 +23,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ApiError, SERVER_ORIGIN, SESSION_EXPIRED_EVENT, callAction,
-  fileToBase64, getSessionToken, setSessionToken,
+  fileToBase64, getSessionToken, requestPersistentStorage, setSessionToken,
 } from "./api";
 import type { Household, HouseholdMember, User } from "./types";
 
@@ -277,7 +277,11 @@ async function copyText(text: string): Promise<boolean> {
 // ---------- Contexto de sesión ----------
 
 type AuthState = {
-  status: "loading" | "out" | "in";
+  // "unreachable": hay sesión guardada pero el servidor no responde
+  // (dormido, desplegando, sin conexión). NUNCA se pasa a "out" por
+  // un fallo temporal: la sesión sigue guardada y se reintenta.
+  status: "loading" | "out" | "in" | "unreachable";
+  retrySession: () => void;
   user: User | null;
   notice: string;
   login: (email: string, password: string, totpCode?: string) => Promise<{
@@ -361,36 +365,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, [signOutLocal]);
 
+  const [sessionCheck, setSessionCheck] = useState(0);
+  const retrySession = useCallback(() => {
+    setStatus((prev) => (prev === "unreachable" ? "loading" : prev));
+    setSessionCheck((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     if (!getSessionToken()) return;
+    requestPersistentStorage();
     let alive = true;
-    void (async () => {
+    let timer: number | undefined;
+    // Reapertura con servidor dormido/desplegando o sin conexión:
+    // se reintenta con espera creciente y la sesión NO se toca.
+    // Solo un 401 confirmado de sesión caducada (evento de api.ts)
+    // lleva a la pantalla de acceso. Antes, sin copia local del
+    // usuario, un fallo temporal al abrir dejaba a Pablo en la
+    // pantalla de acceso como si le hubieran cerrado la sesión.
+    const delays = [3_000, 8_000, 20_000, 45_000];
+    const attempt = async (n: number): Promise<void> => {
       try {
         const res = await callAction<unknown>("me", {});
         if (!alive) return;
         const me = readUser(res);
-        if (me) setUser(me);
+        if (!me) throw new ApiError("Respuesta sin cuenta.", 0, "bad_shape");
+        setUser(me);
+        setNotice("");
         setStatus("in");
       } catch (e) {
         if (!alive) return;
-        // 401 ya lo ha gestionado api.ts (evento de sesión caducada).
-        // Otro fallo (sin conexión, servidor dormido): dejamos entrar
-        // con la última copia si la hay; la app enseñará el aviso de
-        // sin conexión. Sin copia, a la pantalla de acceso.
-        if (e instanceof ApiError && e.status === 401) return;
-        if (cachedUser()) setStatus("in");
-        else {
-          setStatus("out");
-          setNotice("No se ha podido comprobar tu sesión. Entra otra vez, por favor.");
+        if (e instanceof ApiError && e.code === "session_expired") return;
+        if (cachedUser()) { setStatus("in"); return; }
+        setStatus(n >= delays.length ? "unreachable" : "loading");
+        if (n < delays.length) {
+          timer = window.setTimeout(() => { void attempt(n + 1); }, delays[n]);
+        } else {
+          setStatus("unreachable");
         }
       }
-    })();
-    return () => { alive = false; };
-  }, [setUser]);
+    };
+    void attempt(0);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [setUser, sessionCheck]);
 
   const finishAuth = useCallback(async (res: unknown) => {
     const token = readToken(res);
-    if (token) setSessionToken(token);
+    const saved = token ? setSessionToken(token) : true;
     let me = readUser(res);
     if (!me && (token || getSessionToken())) {
       try { me = readUser(await callAction<unknown>("me", {})); } catch { me = null; }
@@ -400,7 +420,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     clearOfflineCache();
     setUser(me);
-    setNotice("");
+    setNotice(saved ? ""
+      : "Este navegador no deja guardar la sesión: al cerrar, tendrás que entrar otra vez. Añade la web a la pantalla de inicio para que se quede guardada.");
     setStatus("in");
     void queryClient.invalidateQueries();
   }, [queryClient, setUser]);
@@ -460,7 +481,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      status, user, notice, login, register, logout, setUser, completeAuth: finishAuth,
+      status, user, notice, login, register, logout, setUser, retrySession,
+      completeAuth: finishAuth,
       clearNotice: () => setNotice(""),
     }}>
       {children}
@@ -770,6 +792,28 @@ export function AuthScreen() {
           la otra persona verá las mismas suscripciones que tú.
         </p>
       </main>
+    </div>
+  );
+}
+
+export function SessionUnreachable() {
+  const { retrySession } = useAuth();
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-6 text-[var(--text)]">
+      <div className="max-w-sm text-center">
+        <img src="./icons/icon-192.png" alt="" width={72} height={72}
+          className="mx-auto rounded-[20px] shadow-lg" draggable={false} />
+        <p role="status" className="mt-4 font-bold">Tu sesión sigue guardada</p>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          Ahora mismo no se puede hablar con el servidor (puede estar
+          despertando). No tienes que entrar otra vez: espera un poco
+          y reinténtalo.
+        </p>
+        <button type="button" onClick={retrySession}
+          className="spring mt-5 rounded-full bg-[var(--accent)] px-6 py-3 font-bold text-white shadow-lg">
+          Reintentar
+        </button>
+      </div>
     </div>
   );
 }
