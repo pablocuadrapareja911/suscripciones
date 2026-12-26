@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "version": "1.0.4",
+  "bundleUrl": "https://pablocuadrapareja911.github.io/suscripciones/ota/suscripciones-1.0.4.zip",
+  "checksum": "a2d819f4a22b4d2345c1cb8dc6d44737c13b56286ffa02e8b8734d45a6416791",
+  "minNativeVersion": "1.0.4",
+  "requiresNativeUpdate": false,
+  "apkUrl": "https://github.com/pablocuadrapareja911/suscripciones/releases/download/v1.0.4/app-debug.apk",
+  "releaseUrl": "https://github.com/pablocuadrapareja911/suscripciones/releases/tag/v1.0.4"
+}
