@@ -310,6 +310,16 @@ export function App() {
     onSuccess: (_d, sub) => { invalidate(); flash(`Marcado: hoy has usado ${sub.name}`); },
     onError: (e) => flash(e instanceof Error ? e.message : "No se pudo marcar el uso"),
   });
+  // Borrar desde el swipe de Gestionar: el mismo borrado que en la
+  // ficha de edición (a la papelera, con Deshacer que la recrea).
+  const deleteMutation = useMutation({
+    mutationFn: async (sub: Sub) => await api.deleteSubscription({ id: sub.id }),
+    onSuccess: (_data, sub) => {
+      invalidate();
+      flash(`${sub.name} borrada`, () => recreateMutation.mutate(payloadFromSub(sub)));
+    },
+    onError: (e) => flash(e instanceof Error ? e.message : "No se pudo borrar. Inténtalo otra vez."),
+  });
   const restoreMutation = useMutation({
     mutationFn: async (id: number) => await api.restoreSubscription({ id }),
     onSuccess: () => { invalidate(); flash("Suscripción recuperada de la papelera"); },
@@ -863,6 +873,9 @@ export function App() {
             trash={trashQuery.data?.trash ?? []}
             onOpen={setDetail} onAdd={() => openAdd()}
             onStatus={(sub, status) => statusMutation.mutate({ sub, status })}
+            onCancelUntil={(sub, until) => cancelUntilMutation.mutate({ sub, until })}
+            onDelete={(sub) => deleteMutation.mutate(sub)}
+            busy={statusMutation.isPending || cancelUntilMutation.isPending || deleteMutation.isPending}
             onImport={async (rows) => { await importMutation.mutateAsync(rows); }}
             importing={importMutation.isPending}
             onRestore={(id) => restoreMutation.mutate(id)}

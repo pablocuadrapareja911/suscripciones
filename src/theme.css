@@ -132,6 +132,8 @@
 .today-ring { animation: pulse-ring 1.6s ease-out infinite; }
 
 .spring { transition: transform 0.32s cubic-bezier(0.34, 1.4, 0.64, 1), background-color 0.2s ease, opacity 0.2s ease; }
+/* Tarjeta deslizable de Gestionar: al soltar, abre o vuelve con muelle. */
+.swipe-card { transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1); }
 .spring:active { transform: scale(0.955); }
 
 @keyframes bar-grow {
@@ -165,5 +167,5 @@
   .anim-pop, .anim-island, .anim-month-next, .anim-month-prev,
   .anim-sheet, .anim-fade, .anim-rise, .today-ring,
   .anim-bar, .anim-tab, .anim-nav-pop, .anim-alert { animation: none; }
-  .spring, .card-lift { transition: none; }
+  .spring, .card-lift, .swipe-card { transition: none; }
 }

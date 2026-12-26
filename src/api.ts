@@ -24,7 +24,7 @@ export const SERVER_URL: string =
     : "https://suscripciones-server.onrender.com/actions";
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.0";
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.1";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
 export const SERVER_ORIGIN: string = (() => {
@@ -73,15 +73,27 @@ const errorCode = (body: unknown): string => {
   return "";
 };
 
-/** Desenvuelve {ok:true, result|data: …} si el servidor usa sobre. */
-const unwrap = (body: unknown): unknown => {
+/**
+ * Desenvuelve el sobre del servidor. El servidor real responde
+ * {data: …} en TODAS las acciones (ver server/src/server.ts:
+ * `json(req, { data })`), sin ok:true. Si no se desenvuelve ese
+ * sobre, register/login parecen no devolver la cuenta («El servidor
+ * no ha devuelto tu cuenta») aunque el servidor haya respondido 200
+ * con sessionToken y user dentro de data. También se aceptan las
+ * formas {ok:true, result|data: …} y {result: …} por si cambian.
+ */
+export const unwrapServerBody = (body: unknown): unknown => {
   if (isRecord(body) && body.ok === true) {
     if ("result" in body) return body.result;
     if ("data" in body) return body.data;
   }
-  if (isRecord(body) && "result" in body && Object.keys(body).length === 1) return body.result;
+  if (isRecord(body) && Object.keys(body).length === 1) {
+    if ("data" in body) return body.data;
+    if ("result" in body) return body.result;
+  }
   return body;
 };
+const unwrap = unwrapServerBody;
 
 // Acciones que no necesitan sesión (si fallan con 401 no es que la
 // sesión haya caducado: es que los datos no son correctos).

@@ -1,18 +1,22 @@
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { api } from "../api";
 import type { Sub, Settings, Cycle, Status, Preset, PriceChange, ChargeRecord, Payload, TrashItem } from "../types";
-import { CYCLE_SHORT, STATUS_LABEL } from "../catalog";
-import { startOfDay, parseDateKey, dateKey, personalAmount, monthlyEquivalent, nextCharge, relativeDay, shortDate } from "../lib";
+import { CYCLE_SHORT } from "../catalog";
+import { dateKey, personalAmount, monthlyEquivalent, nextCharge } from "../lib";
 import { downloadAllIcs } from "../alerts";
 import { SubIcon, Icon } from "../ui";
 import { CSV_HEADERS, downloadCsv, exportSubs, parseImportCsv } from "../csv";
 import { BankImport } from "./BankImport";
+import { SwipeableSubCard, type SwipeConfirm } from "./SwipeableSubCard";
 
-export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus, onImport, importing, onRestore, onPurge, onFlash, onAddPreset, onInvalidate }: {
+export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus, onCancelUntil, onDelete, busy, onImport, importing, onRestore, onPurge, onFlash, onAddPreset, onInvalidate }: {
   subs: Sub[]; today: Date; fmt: (n: number) => string;
   trash: TrashItem[];
   onOpen: (sub: Sub) => void; onAdd: () => void;
   onStatus: (sub: Sub, status: Status) => void;
+  onCancelUntil: (sub: Sub, until: string) => void;
+  onDelete: (sub: Sub) => void;
+  busy: boolean;
   onImport: (rows: Payload[]) => Promise<void>; importing: boolean;
   onRestore: (id: number) => void; onPurge: (id: number) => void;
   onFlash: (msg: string) => void;
@@ -29,6 +33,22 @@ export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus
   const [confirmRestore, setConfirmRestore] = useState<unknown>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
+  // Swipe: solo una tarjeta abierta (o con confirmación) a la vez.
+  const [openCardId, setOpenCardId] = useState<number | null>(null);
+  const [confirmCard, setConfirmCard] = useState<{ id: number; kind: Exclude<SwipeConfirm, null> } | null>(null);
+  useEffect(() => {
+    if (openCardId === null && confirmCard === null) return;
+    const onPointerDown = (e: globalThis.PointerEvent) => {
+      const card = (e.target as HTMLElement | null)?.closest?.("[data-sub-card]");
+      const cardId = card ? Number(card.getAttribute("data-sub-card")) : null;
+      if (cardId !== openCardId && cardId !== confirmCard?.id) {
+        setOpenCardId(null);
+        setConfirmCard(null);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [openCardId, confirmCard]);
   const categories = [...new Set(subs.map((s) => s.category))].sort();
   const counts = {
     all: subs.length,
@@ -162,37 +182,34 @@ export function ManageSection({ subs, today, fmt, trash, onOpen, onAdd, onStatus
             )}
           </div>
         ) : (
-          <ul className="space-y-2.5">
-            {visible.map((sub, idx) => {
-              const nextDate = nextCharge(sub, today);
-              return (
-                <li key={sub.id} className="anim-rise card-lift flex items-center gap-2 rounded-[26px] bg-[var(--surface)] p-3 shadow-sm" style={{ animationDelay: `${Math.min(idx, 8) * 45}ms` }}>
-                  <button type="button" onClick={() => onOpen(sub)} className="spring flex min-w-0 flex-1 items-center gap-3 rounded-2xl px-1 py-1 text-left"
-                    aria-label={`Ver ficha de ${sub.name}, ${STATUS_LABEL[sub.status].toLowerCase()}, ${fmt(personalAmount(sub))} ${CYCLE_SHORT[sub.cycle]}`}>
-                    <SubIcon sub={sub} size={44} dimmed={sub.status !== "active"} delay={idx * 40} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold">{sub.name}</span>
-                      <span className="block truncate text-xs text-[var(--dim)]">
-                        <span className={`font-bold ${sub.status === "active" ? "text-[#137a37]" : sub.status === "paused" ? "text-[#b25e00]" : "text-[#d61c4e]"}`}>{STATUS_LABEL[sub.status]}</span>
-                        {" · "}{sub.category}{sub.paymentMethod ? ` · ${sub.paymentMethod}` : ""} · {nextDate ? `próximo ${relativeDay(nextDate, today)}` : sub.status === "cancelled" && sub.endDate && parseDateKey(sub.endDate) && (parseDateKey(sub.endDate) as Date) >= startOfDay(today) ? `con acceso hasta el ${shortDate(parseDateKey(sub.endDate) as Date)}` : "sin próximos cobros"}{sub.payerName ? ` · paga ${sub.payerName}` : ""}
-                      </span>
-                      <span className="block text-xs font-semibold text-[var(--dim)]">{fmt(Math.round(monthlyEquivalent(sub)))}/mes de media</span>
-                    </span>
-                    <span className="shrink-0 text-right">
-                      <span className="block font-extrabold">{fmt(personalAmount(sub))}</span>
-                      <span className="block text-[11px] text-[var(--dim)]">{CYCLE_SHORT[sub.cycle]}</span>
-                    </span>
-                  </button>
-                  <button type="button"
-                    onClick={() => onStatus(sub, sub.status === "active" ? "paused" : "active")}
-                    aria-label={sub.status === "active" ? `Pausar ${sub.name}` : `Reactivar ${sub.name}`}
-                    className={`spring flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${sub.status === "active" ? "bg-[#ff9f0a]/15 text-[#b25e00]" : "bg-[#30d158]/15 text-[#137a37]"}`}>
-                    <Icon path={sub.status === "active" ? "M9 5v14M15 5v14" : "M8 5v14l11-7z"} size={18} />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <p className="mb-2 px-1 text-xs text-[var(--dim)]">
+              Desliza una suscripción a la izquierda para pausarla, cancelarla o borrarla.
+            </p>
+            <ul className="space-y-2.5">
+              {visible.map((sub, idx) => (
+                <SwipeableSubCard
+                  key={sub.id}
+                  sub={sub} today={today} fmt={fmt} idx={idx}
+                  open={openCardId === sub.id}
+                  confirm={confirmCard?.id === sub.id ? confirmCard.kind : null}
+                  busy={busy}
+                  onOpenChange={(open) => {
+                    if (open) { setOpenCardId(sub.id); setConfirmCard(null); }
+                    else if (openCardId === sub.id) setOpenCardId(null);
+                  }}
+                  onConfirmChange={(kind) => {
+                    if (kind) { setConfirmCard({ id: sub.id, kind }); setOpenCardId(null); }
+                    else if (confirmCard?.id === sub.id) setConfirmCard(null);
+                  }}
+                  onOpenDetail={() => onOpen(sub)}
+                  onStatus={(status) => onStatus(sub, status)}
+                  onCancelUntil={(until) => onCancelUntil(sub, until)}
+                  onDelete={() => onDelete(sub)}
+                />
+              ))}
+            </ul>
+          </>
         )}
       </section>
 
