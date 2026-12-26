@@ -419,14 +419,15 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
               setUploading(true);
               try {
                 const { dataBase64, mimeType } = await fileToBase64(file);
-                await api.uploadAttachment({
+                const uploaded = await api.uploadAttachment({
                   subscriptionId: sub.id, kind: attachKind,
                   fileName: file.name, mimeType, dataBase64,
                 });
                 onInvalidate();
-                onFlash("Adjunto guardado");
-              } catch {
-                onFlash("No se pudo subir el adjunto");
+                // D8: aviso si el hogar se acerca al tope de espacio.
+                onFlash(uploaded.quotaWarning ?? "Adjunto guardado");
+              } catch (e) {
+                onFlash(e instanceof Error ? e.message : "No se pudo subir el adjunto");
               } finally {
                 setUploading(false);
               }

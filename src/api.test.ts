@@ -67,3 +67,33 @@ describe("sobre {data} del servidor real", () => {
     expect(unwrapServerBody(null)).toBeNull();
   });
 });
+
+describe("decisiones D1-D8: formas nuevas del servidor", () => {
+  test("register con correo por confirmar no trae sesión (D3)", () => {
+    const res = unwrapServerBody({
+      data: {
+        needsEmailVerification: true, emailVerificationSent: true,
+        emailVerified: false, user: { id: 2, email: "rocio@ejemplo.es" },
+      },
+    }) as { needsEmailVerification: boolean; sessionToken?: string };
+    expect(res.needsEmailVerification).toBe(true);
+    expect(res.sessionToken).toBeUndefined();
+  });
+
+  test("enableTwoFactor trae los 8 códigos de reserva (D4)", () => {
+    const codes = Array.from({ length: 8 }, (_, i) => `ABCD-000${i}`);
+    const res = unwrapServerBody({
+      data: { ok: true, twoFactorEnabled: true, recoveryCodes: codes },
+    }) as { recoveryCodes: string[] };
+    expect(res.recoveryCodes).toHaveLength(8);
+  });
+
+  test("getInviteCode trae la caducidad de 7 días (D5)", () => {
+    const expiresAt = Date.now() + 7 * 86_400_000;
+    const res = unwrapServerBody({
+      data: { code: "ABCD2345", joinUrl: "https://x/join?code=ABCD2345", expiresAt },
+    }) as { code: string; expiresAt: number };
+    expect(res.code).toBe("ABCD2345");
+    expect(res.expiresAt).toBe(expiresAt);
+  });
+});

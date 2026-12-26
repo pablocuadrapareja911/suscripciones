@@ -84,6 +84,48 @@ La APK se firma con el keystore guardado como secreto de GitHub
 (como el de Home Stuff): si se pierde, ninguna versión futura podrá
 instalarse encima de la anterior.
 
+### La 1.0.4 es la última APK que se instala (OTA para siempre)
+
+Desde la 1.0.4 la app Android se actualiza sola al abrirla: mira el
+manifiesto oficial (`ota.json` en la web de GitHub Pages), descarga
+el paquete web nuevo de esa misma carpeta oficial, el plugin nativo
+verifica su SHA-256 y lo aplica sin tocar la sesión ni los datos
+locales. Si el paquete nuevo no arranca, vuelve solo al anterior y
+esa versión no se reintenta. Todo gratis y sin servidor de nadie:
+el paquete lo genera el workflow (`scripts/make-ota.mjs`) y se
+publica junto a la web, en la misma ejecución.
+
+La parte nativa queda **congelada como carcasa estable** en la
+1.0.4, con todo lo previsible ya dentro para no necesitar otra APK:
+actualización OTA con vuelta atrás, cámara y fotos, notificaciones
+locales con alarmas exactas (recordatorios de cobro), enlaces
+profundos (`suscripciones://` y enlaces https de la web oficial),
+compartir, navegador interno, portapapeles, archivos (guardar
+CSV/ICS/copias), vibración, barra de estado, splash, teclado, red,
+dispositivo, almacenamiento nativo, toast, menús y diálogos
+nativos, y los permisos correspondientes declarados (Android los
+pide al usuario cuando una función los necesite por primera vez).
+Pantallas, funciones, animaciones y logos dentro de la app son
+código web: llegan por OTA. El JS de esos plugins también puede
+llegar por OTA en la versión que los use; lo que tenía que estar en
+la APK es su parte nativa, y ya está.
+
+`scripts/check-native-shell.mjs` vigila la carcasa en CI: si alguien
+cambia un plugin nativo, el `appId` o la APK mínima
+(`ota.config.json`, siempre `1.0.4` con `requiresNativeUpdate:
+false`), la publicación falla en voz alta antes de salir.
+
+**Único caso excepcional que rompería esto:** una función futura
+que necesite código nativo que no está en la carcasa (por ejemplo
+notificaciones push de servidor con Firebase, huella/biometría,
+NFC o Bluetooth, o un Android futuro que exija recompilar). Solo
+entonces habría que instalar una APK nueva una vez: se pondría
+`requiresNativeUpdate: true` y `minNativeVersion` igual a esa
+versión en `ota.config.json`, se actualizaría la lista congelada a
+propósito, y la app avisaría dentro con botón a la Release (Android
+no permite instalar una APK en silencio fuera de Play: habrá que
+tocar «Instalar» esa única vez). Para todo lo demás, nunca más.
+
 ## Desarrollo local
 
 ```bash

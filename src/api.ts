@@ -11,8 +11,8 @@
 // entorno SERVER_URL) y por defecto es el Render de producción.
 
 import type {
-  Attachment, ChargeRecord, Payload, PriceChange, Settings, Status,
-  Sub, TrashItem,
+  Attachment, BackupAttachment, ChargeRecord, Payload, PriceChange,
+  Settings, Status, Sub, TrashItem,
 } from "./types";
 
 declare const __SERVER_URL__: string | undefined;
@@ -24,7 +24,7 @@ export const SERVER_URL: string =
     : "https://suscripciones-server.onrender.com/actions";
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.3";
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "1.0.4";
 
 /** Origen del servidor (para construir el enlace ICS /ics/<token>.ics). */
 export const SERVER_ORIGIN: string = (() => {
@@ -97,7 +97,21 @@ const unwrap = unwrapServerBody;
 
 // Acciones que no necesitan sesión (si fallan con 401 no es que la
 // sesión haya caducado: es que los datos no son correctos).
-const PUBLIC_ACTIONS = new Set(["register", "login", "requestPasswordReset", "resetPassword"]);
+const PUBLIC_ACTIONS = new Set([
+  "register", "login", "requestPasswordReset", "resetPassword",
+  "verifyEmailCode", "resendEmailVerification",
+]);
+
+// Acciones donde un 401 significa «contraseña/código mal», no sesión
+// caducada: equivocarse al teclear en Cuenta no debe expulsar a
+// nadie. El servidor nuevo lo dice con code:"invalid_credentials" y
+// el de sesión con code:"session_expired"; esta lista cubre además
+// un servidor viejo que aún no mande código.
+const CREDENTIAL_ACTIONS = new Set([
+  "changePassword", "setupTwoFactor", "enableTwoFactor",
+  "disableTwoFactor", "deleteAccount", "verifySettingsEmail",
+  "logoutAllSessions", "regenerateRecoveryCodes",
+]);
 
 /**
  * Llama a una acción del servidor. Nunca rompe la pantalla: cualquier
@@ -141,10 +155,17 @@ export async function callAction<T>(action: string, args: Record<string, unknown
   if (!response.ok || errorMessage(body)) {
     const serverMsg = errorMessage(body);
     const code = errorCode(body);
-    if (response.status === 401 && !PUBLIC_ACTIONS.has(action)) {
+    const sessionExpired = response.status === 401
+      && !PUBLIC_ACTIONS.has(action)
+      && code !== "invalid_credentials"
+      && (code === "session_expired" || !CREDENTIAL_ACTIONS.has(action));
+    if (sessionExpired) {
       setSessionToken(null);
       try { window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT)); } catch { /* nada */ }
       throw new ApiError("Tu sesión ha caducado. Entra otra vez, por favor.", 401, code || "unauthorized");
+    }
+    if (response.status === 401 && serverMsg) {
+      throw new ApiError(serverMsg, 401, code || "invalid_credentials");
     }
     if (response.status === 404 || code === "unknown_action" || code === "not_found") {
       throw new ApiError(
@@ -185,7 +206,8 @@ export const api = {
   purgeSubscription: (args: { id: number }) =>
     callAction<{ ok: boolean }>("purgeSubscription", { ...args }),
   importSubscriptions: (args: { subscriptions: Payload[] }) =>
-    callAction<{ imported: number }>("importSubscriptions", { subscriptions: args.subscriptions }),
+    callAction<{ imported: number; rowErrors?: Array<{ row: number; message: string }> }>(
+      "importSubscriptions", { subscriptions: args.subscriptions }),
   listExtras: (args: Record<string, never> = {}) =>
     callAction<{ priceChanges: PriceChange[]; chargeRecords: ChargeRecord[]; attachments: Attachment[] }>("listExtras", args),
   setChargeRecord: (args: { subscriptionId: number; chargeDate: string; status: "paid" | "failed" | "skipped" | null; amountCents: number }) =>
@@ -193,21 +215,37 @@ export const api = {
   addPriceChange: (args: { subscriptionId: number; newCents: number; effectiveDate: string }) =>
     callAction<{ ok: boolean }>("addPriceChange", { ...args }),
   uploadAttachment: (args: { subscriptionId: number; kind: Attachment["kind"]; fileName: string; mimeType: string; dataBase64: string }) =>
-    callAction<{ attachment: Attachment }>("uploadAttachment", { ...args }),
+    callAction<{
+      attachment: Attachment;
+      quotaWarning?: string | null;
+      storageUsedBytes?: number; attachmentCount?: number;
+    }>("uploadAttachment", { ...args }),
   deleteAttachment: (args: { id: number }) =>
     callAction<{ ok: boolean }>("deleteAttachment", { ...args }),
   getSettings: (args: Record<string, never> = {}) =>
     callAction<Settings>("getSettings", args),
   updateSettings: (settings: Settings) =>
-    callAction<Settings>("updateSettings", { ...settings }),
-  exportBackup: (args: Record<string, never> = {}) =>
-    callAction<{ backup: string }>("exportBackup", args),
+    callAction<Settings & {
+      emailVerificationPending?: boolean;
+      emailVerificationSent?: boolean;
+      emailConfigured?: boolean;
+    }>("updateSettings", { ...settings }),
+  verifySettingsEmail: (args: { code: string }) =>
+    callAction<Settings & { emailVerificationPending?: boolean }>(
+      "verifySettingsEmail", { ...args }),
+  exportBackup: (args: { includeAttachments?: boolean } = {}) =>
+    callAction<{
+      backup: string; attachmentsIncluded?: boolean; attachmentCount?: number;
+    }>("exportBackup", { ...args }),
   restoreBackup: (args: {
     settings: Settings;
     subscriptions: Sub[];
     priceChanges: PriceChange[];
     chargeRecords: ChargeRecord[];
-  }) => callAction<{ restored: number }>("restoreBackup", { ...args }),
+    attachments?: BackupAttachment[];
+    version?: number;
+  }) => callAction<{ restored: number; attachmentsRestored?: number }>(
+    "restoreBackup", { ...args }),
 };
 
 /** Lee un archivo como base64 (antes lo hacía el SDK de Muse). */

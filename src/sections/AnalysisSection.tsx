@@ -5,6 +5,8 @@ import type { Sub, Settings, Currency, PriceChange, AlertItem } from "../types";
 import { COLORS, CATEGORY_COLORS, CYCLE_SHORT } from "../catalog";
 import { FIELDS, annualDeltaVsStart, currentAmount, fmtFor, getRates, isPayerMe, originalAmount, startOfDay, daysInMonth, diffDays, parseDateKey, personalAmount, monthlyEquivalent, occurrencesBetween, relativeDay, shortDate, monthName, parseAmount } from "../lib";
 import { downloadAllIcs } from "../alerts";
+import { api } from "../api";
+import { useQueryClient } from "@tanstack/react-query";
 import { ShareSummary } from "./ShareSummary";
 import { SubIcon, SectionTitle } from "../ui";
 
@@ -62,6 +64,10 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
   const [pendingCurrency, setPendingCurrency] = useState<Currency | null>(null);
   const [paydayInput, setPaydayInput] = useState(settings.paydayDay ? String(settings.paydayDay) : "");
   const [emailInput, setEmailInput] = useState(settings.email);
+  const [verifyCode, setVerifyCode] = useState("");
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState("");
+  const queryClient = useQueryClient();
   const [usdRateInput, setUsdRateInput] = useState((settings.usdRateMilli / 1000).toFixed(3).replace(".", ","));
   const [gbpRateInput, setGbpRateInput] = useState((settings.gbpRateMilli / 1000).toFixed(3).replace(".", ","));
   useEffect(() => { setPaydayInput(settings.paydayDay ? String(settings.paydayDay) : ""); }, [settings.paydayDay]);
@@ -618,10 +624,31 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
       <section aria-label="Avisos fuera de la app" className="rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
         <h2 className="font-extrabold">Avisos fuera de la app</h2>
         <p className="mt-1 text-sm leading-relaxed text-white/60">
-          Esta app no puede enviarte correos ni notificaciones por sí sola. Lo que sí funciona de verdad:
-          recordatorios recurrentes en el calendario de tu móvil (se repiten solos y avisan aunque no abras la app)
-          y un resumen semanal listo para enviarte por correo con un toque.
+          Los avisos de cobro llegan por correo a los miembros del hogar.
+          Si activas el resumen de los lunes, cada lunes os llega solo un resumen
+          de los cobros de la semana. Y con el botón de abajo puedes añadir
+          recordatorios recurrentes al calendario de tu móvil.
         </p>
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-white/10 px-4 py-3">
+          <div className="min-w-0">
+            <p className="font-bold">Resumen automático los lunes</p>
+            <p className="text-xs leading-relaxed text-white/55">
+              {settings.weeklySummary
+                ? "Activado: cada lunes llega el resumen de la semana a los miembros del hogar."
+                : "Apagado. Actívalo si quieres el resumen de la semana cada lunes."}
+            </p>
+          </div>
+          <button type="button" role="switch" aria-checked={settings.weeklySummary}
+            aria-label="Resumen automático los lunes"
+            disabled={savingSettings}
+            onClick={() => onSaveSettings({ ...settings, weeklySummary: !settings.weeklySummary })}
+            className={`spring relative h-8 w-14 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+              settings.weeklySummary ? "bg-[#30d158]" : "bg-white/25"}`}>
+            <span aria-hidden
+              className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${
+                settings.weeklySummary ? "left-7" : "left-1"}`} />
+          </button>
+        </div>
         <div className="mt-4 grid gap-2 min-[480px]:grid-cols-2">
           <button type="button"
             onClick={() => {
@@ -637,28 +664,75 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
               `Media mensual: ${fmt(Math.round(monthlyEq))}\nPrevisión 12 meses: ${fmt(forecastTotal)}\n\nPróximos cobros:\n${occurrencesBetween(subs, today, new Date(today.getFullYear(), today.getMonth(), today.getDate() + 6)).map((o) => `- ${o.sub.name}: ${fmt(o.amountCents)} el ${shortDate(o.date)}`).join("\n") || "- Ninguno esta semana"}`,
             )}`}
             className="spring flex items-center justify-center rounded-2xl bg-white/12 px-4 py-3 text-center font-bold"
-            aria-label="Preparar el resumen semanal por correo">
-            Resumen semanal por correo
+            aria-label="Preparar un resumen manual por correo">
+            Resumen manual por correo
           </a>
         </div>
         <div className="mt-4 flex gap-2">
           <div className="flex-1">
             <label htmlFor="summary-email" className="sr-only">Tu correo para el resumen semanal</label>
             <input id="summary-email" {...FIELDS.updateSettings.email} type="email" inputMode="email" value={emailInput}
+              disabled={settings.isOwner === false}
               onChange={(e) => setEmailInput(e.target.value)} placeholder="tu@correo.es"
               className="w-full rounded-2xl bg-white/10 px-4 py-3 text-base text-white outline-none placeholder:text-white/40 focus:ring-2 focus:ring-[#64d2ff]" />
           </div>
-          <button type="button" disabled={savingSettings}
-            onClick={() => onSaveSettings({ ...settings, email: emailInput.trim(), weeklySummary: Boolean(emailInput.trim()) })}
+          <button type="button" disabled={savingSettings || settings.isOwner === false}
+            onClick={() => onSaveSettings({ ...settings, email: emailInput.trim() })}
             className="spring rounded-2xl bg-[var(--accent)] px-5 font-bold text-white disabled:opacity-50">
             Guardar
           </button>
         </div>
         <p className="mt-2 text-xs text-white/45">
-          {settings.weeklySummary && settings.email
-            ? `Resumen semanal preparado para ${settings.email}: toca el botón de arriba cada semana para enviártelo.`
-            : "Guarda tu correo y el botón de resumen lo usará directamente."}
+          {settings.isOwner === false
+            ? "El correo extra de avisos solo lo puede cambiar la persona que creó el hogar. Los avisos de cobro llegan a los miembros del hogar."
+            : settings.email
+              ? `Correo extra: ${settings.email}. Solo recibe el resumen de los lunes si está confirmado; los avisos de cobro van solo a los miembros del hogar.`
+              : "Correo extra opcional: si lo pones y lo confirmas, también recibirá el resumen de los lunes. Los avisos de cobro van solo a los miembros del hogar."}
         </p>
+        {settings.email && settings.emailVerified === false && settings.isOwner !== false && (
+          <div className="anim-rise mt-3 rounded-2xl bg-white/10 p-4">
+            <p className="text-sm font-semibold text-white">
+              Falta confirmar ese correo: te hemos mandado un código de 6 números a {settings.email}.
+              Hasta que lo confirmes, el resumen de los lunes no se mandará a esa dirección
+              (a los miembros del hogar sí les llega).
+            </p>
+            <div className="mt-3 flex gap-2">
+              <label htmlFor="summary-email-code" className="sr-only">Código de confirmación del correo</label>
+              <input id="summary-email-code" type="text" inputMode="numeric" autoComplete="one-time-code"
+                value={verifyCode} onChange={(e) => setVerifyCode(e.target.value)}
+                placeholder="Código de 6 números" maxLength={6}
+                className="min-w-0 flex-1 rounded-2xl bg-white/10 px-4 py-3 text-base text-white outline-none placeholder:text-white/40 focus:ring-2 focus:ring-[#64d2ff]" />
+              <button type="button" disabled={verifying}
+                onClick={async () => {
+                  setVerifyError("");
+                  setVerifying(true);
+                  try {
+                    await api.verifySettingsEmail({ code: verifyCode.trim() });
+                    setVerifyCode("");
+                    onFlash("Correo confirmado: recibirá el resumen de los lunes");
+                    void queryClient.invalidateQueries();
+                  } catch (e) {
+                    setVerifyError(e instanceof Error ? e.message : "No se ha podido confirmar.");
+                  } finally {
+                    setVerifying(false);
+                  }
+                }}
+                className="spring shrink-0 rounded-2xl bg-[#30d158] px-5 py-3 font-bold text-[#0b2e16] disabled:opacity-50"
+                aria-label="Confirmar el correo con el código">
+                {verifying ? "…" : "Confirmar"}
+              </button>
+            </div>
+            {verifyError && <p role="alert" className="mt-2 text-sm font-semibold text-[#ffb3c2]">{verifyError}</p>}
+            <p className="mt-2 text-xs text-white/45">
+              ¿No te llega? Revisa el correo no deseado, o guarda el correo otra vez para recibir un código nuevo.
+            </p>
+          </div>
+        )}
+        {settings.email && settings.emailVerified && (
+          <p className="mt-2 text-xs font-semibold text-[#7be495]">
+            Correo confirmado: {settings.email} recibirá también el resumen de los lunes.
+          </p>
+        )}
       </section>
 
       <section aria-label="Tipos de cambio" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">

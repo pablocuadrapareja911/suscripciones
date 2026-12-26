@@ -11,8 +11,9 @@ import { CSV_HEADERS, downloadCsv, exportSubs, parseImportCsv } from "../csv";
 import { BankImport } from "./BankImport";
 import { SwipeableSubCard, type SwipeConfirm } from "./SwipeableSubCard";
 
-export function ManageSection({ subs, today, fmt, currency, trash, onOpen, onAdd, onStatus, onCancelUntil, onDelete, busy, onImport, importing, onRestore, onPurge, onFlash, onAddPreset, onInvalidate }: {
+export function ManageSection({ subs, today, fmt, currency, settings, trash, onOpen, onAdd, onStatus, onCancelUntil, onDelete, busy, onImport, importing, onRestore, onPurge, onFlash, onAddPreset, onInvalidate }: {
   subs: Sub[]; today: Date; fmt: (n: number) => string; currency: Currency;
+  settings: Settings;
   trash: TrashItem[];
   onOpen: (sub: Sub) => void; onAdd: () => void;
   onStatus: (sub: Sub, status: Status) => void;
@@ -32,6 +33,8 @@ export function ManageSection({ subs, today, fmt, currency, trash, onOpen, onAdd
   const [importMsg, setImportMsg] = useState("");
   const [pendingImport, setPendingImport] = useState<{ rows: Payload[]; errors: number; fileName: string } | null>(null);
   const [backupMsg, setBackupMsg] = useState("");
+  const [askAttachments, setAskAttachments] = useState(false);
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState<unknown>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
@@ -318,41 +321,120 @@ export function ManageSection({ subs, today, fmt, currency, trash, onOpen, onAdd
       <section aria-label="Copia de seguridad" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
         <h2 className="font-extrabold">Copia de seguridad</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Guarda todo (suscripciones, ajustes, historial de precios y cobros marcados) en un archivo
-          y restáuralo cuando quieras, por ejemplo en otro móvil. Los adjuntos no van en la copia:
-          al restaurar se conservan los de las suscripciones que sigan en la copia.
+          Guarda todo (suscripciones con sus logos, ajustes, historial de precios y
+          cobros marcados) en un archivo y restáuralo cuando quieras, por ejemplo en
+          otro móvil. Al descargar te preguntamos si quieres también los adjuntos
+          (recibos y pruebas): con adjuntos el archivo puede pesar mucho más.
         </p>
+        {typeof settings.storageUsedBytes === "number" && (
+          <div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
+            <p className="text-sm font-semibold">
+              Espacio de archivos del hogar:{" "}
+              {(settings.storageUsedBytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB
+              de {(settings.storageMaxBytes ?? 200 * 1024 * 1024) / 1024 / 1024} MB
+              {typeof settings.attachmentCount === "number"
+                ? ` · ${settings.attachmentCount} de ${settings.attachmentMaxCount ?? 200} adjuntos`
+                : ""}
+            </p>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--surface)]" aria-hidden>
+              <div
+                className={`h-full rounded-full ${
+                  settings.storageUsedBytes >= (settings.storageMaxBytes ?? 1) * 0.9
+                    ? "bg-[#ff375f]" : "bg-[#30d158]"}`}
+                style={{
+                  width: `${Math.min(100, Math.max(1,
+                    (settings.storageUsedBytes / (settings.storageMaxBytes ?? 1)) * 100))}%`,
+                }}
+              />
+            </div>
+            {(settings.storageUsedBytes >= (settings.storageMaxBytes ?? 1) * 0.9 ||
+              (settings.attachmentCount ?? 0) >= (settings.attachmentMaxCount ?? 200) * 0.9) && (
+              <p role="alert" className="mt-2 text-sm font-semibold text-[#b3123f]">
+                Este hogar está casi sin espacio para archivos. Borra adjuntos viejos
+                para poder seguir subiendo.
+              </p>
+            )}
+          </div>
+        )}
         <div className="mt-4 grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
           <button type="button" aria-label="Descargar copia de seguridad completa"
-            onClick={async () => {
-              try {
-                const { backup } = await api.exportBackup({});
-                const url = URL.createObjectURL(new Blob([backup], { type: "application/json" }));
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `copia-suscripciones-${dateKey(today)}.json`;
-                a.click();
-                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                setBackupMsg("Copia descargada. Guárdala donde guardes tus cosas importantes.");
-              } catch {
-                setBackupMsg("No se pudo crear la copia.");
-              }
-            }}
-            className="spring rounded-2xl bg-[#101018] px-4 py-3 font-bold text-white">
+            disabled={downloadingBackup}
+            onClick={() => setAskAttachments(true)}
+            className="spring rounded-2xl bg-[#101018] px-4 py-3 font-bold text-white disabled:opacity-50">
             Descargar copia completa
           </button>
           <button type="button" aria-label="Restaurar copia de seguridad"
+            disabled={settings.isOwner === false}
             onClick={() => backupRef.current?.click()}
-            className="spring rounded-2xl bg-[var(--surface-2)] px-4 py-3 font-bold">
+            className="spring rounded-2xl bg-[var(--surface-2)] px-4 py-3 font-bold disabled:opacity-50">
             Restaurar copia…
           </button>
         </div>
+        {settings.isOwner === false && (
+          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+            Solo la persona que creó el hogar puede restaurar una copia, porque
+            sustituye todos los datos del hogar.
+          </p>
+        )}
+        {askAttachments && (
+          <div className="anim-rise mt-4 rounded-[22px] bg-[var(--surface-2)] p-4" role="group"
+            aria-label="¿Descargar la copia con adjuntos?">
+            <p className="text-sm font-semibold">
+              ¿Con adjuntos? Los logos van siempre. Con adjuntos (recibos y pruebas)
+              la copia es completa, pero el archivo puede pesar mucho.
+            </p>
+            <div className="mt-3 grid gap-2 min-[480px]:grid-cols-3">
+              {[
+                { label: "Con adjuntos", value: true },
+                { label: "Sin adjuntos", value: false },
+              ].map((opt) => (
+                <button key={opt.label} type="button" disabled={downloadingBackup}
+                  className="spring rounded-xl bg-[#101018] py-2.5 font-bold text-white disabled:opacity-50"
+                  aria-label={`Descargar copia ${opt.value ? "con" : "sin"} adjuntos`}
+                  onClick={async () => {
+                    setDownloadingBackup(true);
+                    try {
+                      const { backup, attachmentCount } = await api.exportBackup({
+                        includeAttachments: opt.value,
+                      });
+                      const url = URL.createObjectURL(
+                        new Blob([backup], { type: "application/json" }));
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `copia-suscripciones-${dateKey(today)}.json`;
+                      a.click();
+                      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      setAskAttachments(false);
+                      setBackupMsg(opt.value
+                        ? `Copia descargada con ${attachmentCount ?? 0} adjuntos y los logos. Guárdala donde guardes tus cosas importantes.`
+                        : "Copia descargada sin adjuntos (los logos sí van). Guárdala donde guardes tus cosas importantes.");
+                    } catch (e) {
+                      setBackupMsg(e instanceof Error ? e.message : "No se pudo crear la copia.");
+                    } finally {
+                      setDownloadingBackup(false);
+                    }
+                  }}>
+                  {downloadingBackup ? "Preparando…" : opt.label}
+                </button>
+              ))}
+              <button type="button" disabled={downloadingBackup}
+                onClick={() => setAskAttachments(false)}
+                className="spring rounded-xl bg-[var(--surface)] py-2.5 font-bold disabled:opacity-50">
+                Mejor no
+              </button>
+            </div>
+          </div>
+        )}
         <input ref={backupRef} type="file" accept=".json,application/json" className="hidden"
           aria-label="Archivo de copia de seguridad"
           onChange={async (e) => {
             const file = e.target.files?.[0];
             e.target.value = "";
             if (!file) return;
+            if (file.size > 19_000_000) {
+              setBackupMsg("Esa copia es demasiado grande para restaurarla de una vez (más de 19 MB). Descárgala sin adjuntos o borra adjuntos viejos y vuelve a descargarla.");
+              return;
+            }
             try {
               const parsed: unknown = JSON.parse(await file.text());
               setConfirmRestore(parsed);
@@ -368,7 +450,11 @@ export function ManageSection({ subs, today, fmt, currency, trash, onOpen, onAdd
               Restaurar sustituye <strong>todos</strong> los datos actuales por los de la copia
               ({Array.isArray((confirmRestore as { subscriptions?: unknown }).subscriptions)
                 ? `${((confirmRestore as { subscriptions: unknown[] }).subscriptions).length} suscripciones`
-                : "sin suscripciones"}). ¿Seguro?
+                : "sin suscripciones"}
+              {Array.isArray((confirmRestore as { attachments?: unknown }).attachments)
+                ? ` y ${((confirmRestore as { attachments: unknown[] }).attachments).length} adjuntos`
+                : ", sin adjuntos en la copia: se conservan los que ya tenga el hogar"}
+              ). ¿Seguro?
             </p>
             <div className="mt-3 flex gap-2">
               <button type="button" className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white"
@@ -377,15 +463,24 @@ export function ManageSection({ subs, today, fmt, currency, trash, onOpen, onAdd
                     const data = confirmRestore as {
                       settings: Settings; subscriptions: Sub[];
                       priceChanges?: PriceChange[]; chargeRecords?: ChargeRecord[];
+                      attachments?: import("../types").BackupAttachment[];
+                      version?: number;
                     };
                     const result = await api.restoreBackup({
                       settings: data.settings,
                       subscriptions: data.subscriptions,
                       priceChanges: data.priceChanges ?? [],
                       chargeRecords: data.chargeRecords ?? [],
+                      ...(Array.isArray(data.attachments)
+                        ? { attachments: data.attachments } : {}),
+                      ...(typeof data.version === "number"
+                        ? { version: data.version } : {}),
                     });
                     setConfirmRestore(null);
-                    setBackupMsg(`Copia restaurada: ${result.restored} suscripciones.`);
+                    setBackupMsg(
+                      `Copia restaurada: ${result.restored} suscripciones` +
+                      (result.attachmentsRestored
+                        ? ` y ${result.attachmentsRestored} adjuntos.` : "."));
                     onFlash("Copia de seguridad restaurada");
                     onInvalidate();
                   } catch (e) {

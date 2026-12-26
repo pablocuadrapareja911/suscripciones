@@ -1128,6 +1128,7 @@ export function App() {
         {tab === "manage" && (
           <ManageSection
             subs={subs} today={today} fmt={fmt} currency={currency}
+            settings={settings}
             trash={trashQuery.data?.trash ?? []}
             onOpen={setDetail} onAdd={() => openAdd()}
             onStatus={(sub, status) => statusMutation.mutate({ sub, status })}

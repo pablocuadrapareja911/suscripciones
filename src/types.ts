@@ -54,9 +54,29 @@ export type Settings = {
   currency: Currency;
   paydayDay: number | null;
   email: string;
+  /** El correo extra solo recibe el resumen de los lunes si está
+   * verificado; los avisos de cobro van solo a los miembros (D7). */
+  emailVerified?: boolean;
+  /** Resumen automático los lunes (D7), apagado por defecto. */
   weeklySummary: boolean;
   usdRateMilli: number;
   gbpRateMilli: number;
+  /** D1: si eres quien creó el hogar (botones que solo ve el dueño). */
+  isOwner?: boolean;
+  /** D8: espacio de archivos del hogar. */
+  storageUsedBytes?: number;
+  storageMaxBytes?: number;
+  attachmentCount?: number;
+  attachmentMaxCount?: number;
+};
+
+/** Adjunto dentro de una copia de seguridad (D6). */
+export type BackupAttachment = {
+  subscriptionId: number;
+  kind: "recibo" | "cancelacion" | "otro";
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
 };
 
 export type PriceChange = {
@@ -106,6 +126,11 @@ export type User = {
   name: string;
   email: string;
   photoUrl: string | null;
+  twoFactorEnabled?: boolean;
+  /** D3: correo de la cuenta confirmado con código. */
+  emailVerified?: boolean;
+  /** D4: códigos de reserva sin usar (null sin dos pasos). */
+  recoveryCodesLeft?: number | null;
 };
 
 export type HouseholdMember = {
@@ -121,7 +146,9 @@ export type Household = {
   id: number | string | null;
   name: string;
   members: HouseholdMember[];
-  inviteCode?: string | null;
+  ownerId?: number | string | null;
+  isOwner?: boolean;
+  role?: string | null;
 };
 
 export type AuthResult = { sessionToken: string | null; user: User | null };

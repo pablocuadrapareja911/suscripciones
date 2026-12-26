@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AuthLoading, AuthProvider, AuthScreen, useAuth } from "./auth";
+import { OtaBanner } from "./ota-native";
 import "./theme.css";
 
 const queryClient = new QueryClient({
@@ -36,6 +37,7 @@ createRoot(rootEl).render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <Gate />
+        <OtaBanner />
       </AuthProvider>
     </QueryClientProvider>
   </StrictMode>,
