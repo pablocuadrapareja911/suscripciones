@@ -213,11 +213,36 @@ jobs:
           # arreglo solo de www/ debe poder redesplegarse tal cual).
           (cd www && sha256sum index.html assets/*) > /tmp/www-committed.sha
           bun ./build-client.mjs
-          (cd www && sha256sum -c /tmp/www-committed.sha) || {
+          # Comparación en el sentido que importa: todo lo que la
+          # reconstrucción produce (index.html + assets) debe estar
+          # commiteado con la misma huella. Los assets viejos que
+          # sobren en la www/ commiteada (de versiones anteriores,
+          # ya no referenciados) no cuentan: la reconstrucción los
+          # limpia y exigir que sigan existiendo era el fallo de la
+          # ejecución nº 11. Si src/ cambió sin reconstruir, el
+          # index o algún asset reconstruido no cuadrará y esto falla.
+          python3 - <<'PYEOF' || {
+          import hashlib, pathlib, sys
+          committed = {}
+          for line in pathlib.Path("/tmp/www-committed.sha").read_text().splitlines():
+              digest, _, name = line.partition("  ")
+              committed[name.strip()] = digest
+          rebuilt = {}
+          for p in [pathlib.Path("www/index.html"), *sorted(pathlib.Path("www/assets").glob("*"))]:
+              if p.is_file():
+                  rebuilt[str(p.relative_to("www"))] = hashlib.sha256(p.read_bytes()).hexdigest()
+          bad = [n for n, d in rebuilt.items() if committed.get(n) != d]
+          if bad:
+              print("Reconstruido y no commiteado igual:", ", ".join(bad), file=sys.stderr)
+              sys.exit(1)
+          extra = sorted(set(committed) - set(rebuilt))
+          if extra:
+              print(f"Assets viejos sobrantes en www/ (ignorados, no referenciados): {len(extra)}")
+          print("www/ commiteada al día con src/.")
+          PYEOF
             echo "::error::La www/ commiteada no coincide con src/: reconstrúyela (bun ./build-client.mjs) y súbela junto al código, para que app y web sean la misma versión."
             exit 1
           }
-          echo "www/ commiteada al día con src/."
 
   build:
     needs: check
