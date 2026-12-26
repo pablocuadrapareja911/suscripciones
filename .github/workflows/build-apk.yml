@@ -1,37 +1,42 @@
 name: Publicar Suscripciones (APK + web)
 
-# App y web al unísono, patrón Home Stuff: UN solo workflow con jobs
-# dependientes. La misma www/ construida aquí va a la APK Android
-# (Capacitor) y a la web (GitHub Pages): todo junto o nada.
+# App y web al unísono, patrón Home Stuff: UN solo workflow.
+# La www/ commiteada en main es la que se publica: va a la web
+# (GitHub Pages, con ota.json + paquete OTA al lado) y, cuando toca
+# construirla, dentro de la APK Android (Capacitor).
 #
-# Orden: check -> build (www/ + APK) -> pages (web) -> release (APK).
-#  - Si el chequeo o la APK fallan, no sale ni web ni Release.
-#  - La web va ANTES que la Release: si Pages falla, aún no hay tag ni
-#    Release y se puede reintentar tal cual. Si la Release fallara,
-#    reintentar con «Re-run failed jobs» en ESA MISMA ejecución, sin
-#    subir el número: la guarda reconoce la publicación incompleta de
-#    este mismo commit y la completa.
-#  - Solo se publica desde main: el lanzamiento manual desde otra rama
-#    falla en el primer paso.
-#  - Guarda anti-sustitución: si la versión de package.json ya está
-#    publicada de verdad (Release con app-debug.apk subida entera),
-#    no se publica nada encima. En push termina en verde con aviso;
-#    en lanzamiento manual falla en voz alta. Para publicar hay que
-#    subir la versión en package.json.
-#  - La versión sale de package.json, no del número de ejecución.
+# Reglas (sin secretos y sin que Pablo pegue nada):
+#  - Web y OTA se publican SIEMPRE que cambie www/ o el contenido
+#    (src/, public/, package.json...), también en lanzamiento manual
+#    y aunque la versión ya tenga su APK en la Release: el guard de
+#    versión publicada nunca bloquea la web. Así se redespliegan
+#    iconos, ota.json o cualquier arreglo de www/ sin subir número.
+#  - La APK solo se construye si hay secretos de firma en GitHub Y
+#    la Release de esa versión aún no tiene app-debug.apk. Si no hay
+#    secretos, la publicación NO falla: salen web y OTA, la Release
+#    se crea sin APK y la APK firmada se construye en local y se
+#    adjunta a mano (como la 1.0.4). Nunca se sustituye una APK ya
+#    publicada en la Release.
+#  - Versión nueva con secretos: app y web juntas o ninguna (si la
+#    APK falla, Pages no sale). Sin secretos: web y OTA salen y la
+#    Release queda esperando la APK local.
+#  - Solo se publica desde main. La versión sale de package.json.
 #  - Antes de publicar la app, el servidor debe estar desplegado y
 #    verificado en /health (ver README): este workflow no toca el
 #    servidor.
 #  - OTA: junto a la web se publican ota.json y ota/<paquete>.zip
-#    (la misma www/ en zip, scripts/make-ota.mjs). La app Android
-#    desde la 1.0.4 se actualiza sola al abrir con ese paquete; si
-#    ota.config.json dice que la versión exige APK nueva, la app
-#    avisa con botón a la Release en vez de descargar nada.
+#    generados aquí desde la www/ commiteada (scripts/make-ota.mjs,
+#    sobre una copia limpia sin ota.json/ota/ para que el paquete no
+#    se contenga a sí mismo). La app Android desde la 1.0.4 se
+#    actualiza sola al abrir con ese paquete; si ota.config.json
+#    dice que la versión exige APK nueva, la app avisa con botón a
+#    la Release en vez de descargar nada.
 #
-# Secretos necesarios (Settings -> Secrets and variables -> Actions):
+# Secretos opcionales (Settings -> Secrets and variables -> Actions):
 #   ANDROID_KEYSTORE_B64       keystore en base64 (alias: suscripciones)
 #   ANDROID_KEYSTORE_PASSWORD  contraseña del keystore y de la clave
 #   ANDROID_KEYSTORE_ALIAS     opcional, si el alias no es "suscripciones"
+# Sin ellos todo funciona igual salvo que la APK se adjunta en local.
 
 on:
   push:
@@ -41,6 +46,7 @@ on:
       - "public/**"
       - "resources/**"
       - "scripts/**"
+      - "www/**"
       - "index.html"
       - "build-client.mjs"
       - "capacitor.config.ts"
@@ -65,7 +71,9 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      already_published: ${{ steps.guard.outputs.already_published }}
+      apk_in_release: ${{ steps.guard.outputs.apk_in_release }}
+      build_apk: ${{ steps.guard.outputs.build_apk }}
+      release_blocked: ${{ steps.guard.outputs.release_blocked }}
       resume_incomplete: ${{ steps.guard.outputs.resume_incomplete }}
     steps:
       - name: Guard - publicar solo desde main
@@ -94,14 +102,30 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Versión a publicar: v$VERSION"
 
-      - name: Guard - no sustituir una versión ya publicada
+      - name: ¿Hay secretos de firma? (solo sí/no, nunca el valor)
+        id: secrets
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "has_signing_secrets=true" >> "$GITHUB_OUTPUT"
+            echo "Hay secretos de firma: la APK se puede construir aquí."
+          else
+            echo "has_signing_secrets=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Sin secretos de firma en GitHub: salen web y OTA y la APK firmada se construye en local y se adjunta a la Release."
+          fi
+
+      - name: Guard - qué toca publicar (nunca bloquea la web)
         id: guard
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-          EVENT_NAME: ${{ github.event_name }}
+          HAS_SECRETS: ${{ steps.secrets.outputs.has_signing_secrets }}
         run: |
-          ALREADY_PUBLISHED=false
+          APK_IN_RELEASE=false
+          BUILD_APK=false
+          RELEASE_BLOCKED=false
           RESUME_INCOMPLETE=false
           # ¿Hay Release (no borrador) con la APK subida entera?
           APK_INFO=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
@@ -110,6 +134,9 @@ jobs:
           APK_STATE=$(echo "$APK_INFO" | cut -d' ' -f1)
           APK_SIZE=$(echo "$APK_INFO" | cut -d' ' -f2)
           case "$APK_SIZE" in ''|*[!0-9]*) APK_SIZE=0 ;; esac
+          if [ "$APK_STATE" = "uploaded" ] && [ "$APK_SIZE" -gt 0 ]; then
+            APK_IN_RELEASE=true
+          fi
           # ¿Existe el tag? ¿Apunta a este commit?
           TAG_SHA=""
           if TAG_INFO=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq '.object.sha + " " + .object.type' 2>/tmp/gh-tag-err); then
@@ -123,56 +150,78 @@ jobs:
             cat /tmp/gh-tag-err >&2
             exit 1
           fi
-          if [ "$APK_STATE" = "uploaded" ] && [ "$APK_SIZE" -gt 0 ]; then
-            ALREADY_PUBLISHED=true
-            echo "::warning::La versión v$VERSION ya está publicada con su APK. No se sustituye: sube la versión en package.json para publicar."
-            echo "### Ya publicada: v$VERSION" >> "$GITHUB_STEP_SUMMARY"
-            echo "No se ha publicado nada encima. Sube la versión en package.json para publicar una nueva." >> "$GITHUB_STEP_SUMMARY"
-            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-              echo "::error::Lanzamiento manual pero v$VERSION ya está publicada. Sube la versión en package.json."
+          if [ "$APK_IN_RELEASE" = "true" ]; then
+            # Versión ya publicada con su APK: web y OTA se
+            # redespliegan igual; la APK no se toca ni se sustituye.
+            echo "::notice::v$VERSION ya tiene su APK en la Release: se redespliegan web y OTA sin tocar la APK."
+          elif [ -n "$TAG_SHA" ] && [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            # Tag de otro commit sin APK entera: no se adjunta nada a
+            # ese tag. Con secretos sería un error de publicación;
+            # sin secretos, la web sale igual y la Release se deja.
+            RELEASE_BLOCKED=true
+            if [ "$HAS_SECRETS" = "true" ]; then
+              echo "::error::El tag v$VERSION existe pero apunta a otro commit ($TAG_SHA) y no tiene la APK entera. Sube la versión en package.json o retira ese tag/Release a mano."
               exit 1
             fi
+            echo "::warning::El tag v$VERSION apunta a otro commit y no tiene la APK entera: salen web y OTA; la Release no se toca."
           elif [ -n "$TAG_SHA" ]; then
-            if [ "$TAG_SHA" = "$GITHUB_SHA" ]; then
-              RESUME_INCOMPLETE=true
-              echo "Publicación incompleta de este mismo commit: se completa sin subir el número."
-            else
-              echo "::error::El tag v$VERSION existe pero apunta a otro commit ($TAG_SHA) y no tiene la APK entera. No se toca nada: sube la versión en package.json o retira ese tag/Release a mano."
-              exit 1
-            fi
+            RESUME_INCOMPLETE=true
+            echo "Publicación incompleta de este mismo commit: se completa sin subir el número."
           fi
-          echo "already_published=$ALREADY_PUBLISHED" >> "$GITHUB_OUTPUT"
+          # APK solo si hay secretos y aún falta en la Release.
+          if [ "$HAS_SECRETS" = "true" ] && [ "$APK_IN_RELEASE" != "true" ]; then
+            BUILD_APK=true
+          fi
+          echo "apk_in_release=$APK_IN_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "build_apk=$BUILD_APK" >> "$GITHUB_OUTPUT"
+          echo "release_blocked=$RELEASE_BLOCKED" >> "$GITHUB_OUTPUT"
           echo "resume_incomplete=$RESUME_INCOMPLETE" >> "$GITHUB_OUTPUT"
+          echo "### Publicación v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Web y OTA: siempre" >> "$GITHUB_STEP_SUMMARY"
+          echo "- APK en la Release: $APK_IN_RELEASE; construir APK aquí: $BUILD_APK (secretos: $HAS_SECRETS)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Node.js 22
-        if: steps.guard.outputs.already_published != 'true'
         uses: actions/setup-node@v4.4.0
         with:
           node-version: "22"
 
       - name: Install Bun and dependencies
-        if: steps.guard.outputs.already_published != 'true'
         run: |
           npm install -g bun@1.4.4
           bun install --frozen-lockfile
 
-      - name: Typecheck, tests y build de www/
-        if: steps.guard.outputs.already_published != 'true'
+      - name: Typecheck, tests y OTA desde la www/ commiteada
         run: |
           bun run typecheck
           bun run test
           node scripts/check-native-shell.mjs
-          bun ./build-client.mjs
           test -f www/index.html
           test -f www/manifest.webmanifest
           grep -q "suscripciones-server.onrender.com" www/assets/*.js
-          node scripts/make-ota.mjs www ota-out
+          # Copia limpia: www/ puede llevar ota.json y ota/ commiteados
+          # (para servirlos tal cual); el paquete no se contiene a sí mismo.
+          rm -rf www-clean ota-out
+          cp -R www www-clean
+          rm -rf www-clean/ota.json www-clean/ota
+          node scripts/make-ota.mjs www-clean ota-out
           test -f ota-out/ota.json
           ls ota-out/ota/*.zip
 
+      - name: La www/ commiteada no está vieja (código al día con src/)
+        run: |
+          # Huellas del código commiteado (iconos y OTA no cuentan: un
+          # arreglo solo de www/ debe poder redesplegarse tal cual).
+          (cd www && sha256sum index.html assets/*) > /tmp/www-committed.sha
+          bun ./build-client.mjs
+          (cd www && sha256sum -c /tmp/www-committed.sha) || {
+            echo "::error::La www/ commiteada no coincide con src/: reconstrúyela (bun ./build-client.mjs) y súbela junto al código, para que app y web sean la misma versión."
+            exit 1
+          }
+          echo "www/ commiteada al día con src/."
+
   build:
     needs: check
-    if: needs.check.outputs.already_published != 'true'
+    if: needs.check.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -199,26 +248,10 @@ jobs:
           npm install -g bun@1.4.4
           bun install --frozen-lockfile
 
-      - name: Build www/ (la misma para APK y web)
-        env:
-          BUILD_VERSION: ${{ needs.check.outputs.version }}
-        run: bun ./build-client.mjs
-
-      - name: Build OTA package (zip de www/ + ota.json)
+      - name: www/ commiteada, sin el paquete OTA dentro de la APK
         run: |
-          node scripts/make-ota.mjs www ota-out
-          test -f ota-out/ota.json
-          python3 - <<'PYEOF'
-          import hashlib, json, pathlib, zipfile
-          m = json.loads(pathlib.Path("ota-out/ota.json").read_text())
-          z = pathlib.Path("ota-out/ota") / f"suscripciones-{m['version']}.zip"
-          assert z.is_file(), z
-          assert hashlib.sha256(z.read_bytes()).hexdigest() == m["checksum"], "SHA-256 del zip != manifiesto"
-          names = zipfile.ZipFile(z).namelist()
-          assert "index.html" in names, names
-          assert not any(n == "ota.json" or n.startswith("ota/") for n in names), names
-          print(f"OTA verificado: v{m['version']}, {len(names)} archivos, SHA-256 cuadra")
-          PYEOF
+          test -f www/index.html
+          rm -rf www/ota.json www/ota
 
       - name: Add Android platform
         run: npx cap add android
@@ -258,8 +291,9 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
         run: |
+          # build_apk solo es true con secretos: esto es un cinturón más.
           if [ -z "$ANDROID_KEYSTORE_B64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
-            echo "Faltan los secretos ANDROID_KEYSTORE_B64 y/o ANDROID_KEYSTORE_PASSWORD. No se publica nada." >&2
+            echo "Faltan los secretos de firma; este job no debería haber arrancado." >&2
             exit 1
           fi
           echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/app/suscripciones.keystore
@@ -276,19 +310,19 @@ jobs:
           ls -lh "$APK"
           cp "$APK" app-debug.apk
 
-      - name: Upload APK and www/ as artifacts
+      - name: Upload APK as artifact
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: publicacion
-          path: |
-            app-debug.apk
-            www
-            ota-out
+          name: apk
+          path: app-debug.apk
           if-no-files-found: error
 
   pages:
     needs: [check, build]
-    if: needs.check.outputs.already_published != 'true'
+    # Web y OTA siempre: también si build se saltó (sin secretos o APK
+    # ya en la Release). Si la APK tocaba construirse y falló, la web
+    # no sale sola: versión nueva app y web juntas o ninguna.
+    if: always() && needs.check.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -299,21 +333,40 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Download www/ construida en build
-        uses: actions/download-artifact@v4.3.0
+      - name: Checkout
+        uses: actions/checkout@v4.4.0
         with:
-          name: publicacion
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4.4.0
+        with:
+          node-version: "22"
 
       - name: Assemble Pages site (web + paquete OTA al lado)
         run: |
-          rm -rf pages-site
+          rm -rf www-clean ota-out pages-site
+          cp -R www www-clean
+          rm -rf www-clean/ota.json www-clean/ota
+          node scripts/make-ota.mjs www-clean ota-out
           mkdir pages-site
-          cp -R www/. pages-site/
+          cp -R www-clean/. pages-site/
           cp ota-out/ota.json pages-site/ota.json
           cp -R ota-out/ota pages-site/ota
           test -f pages-site/index.html
           test -f pages-site/ota.json
           ls pages-site/ota/*.zip
+          python3 - <<'PYEOF'
+          import hashlib, json, pathlib, zipfile
+          m = json.loads(pathlib.Path("pages-site/ota.json").read_text())
+          z = pathlib.Path("pages-site/ota") / f"suscripciones-{m['version']}.zip"
+          assert z.is_file(), z
+          assert hashlib.sha256(z.read_bytes()).hexdigest() == m["checksum"], "SHA-256 del zip != manifiesto"
+          names = zipfile.ZipFile(z).namelist()
+          assert "index.html" in names, names
+          assert not any(n == "ota.json" or n.startswith("ota/") for n in names), names
+          print(f"OTA verificado: v{m['version']}, {len(names)} archivos, SHA-256 cuadra")
+          PYEOF
 
       - name: Setup Pages
         uses: actions/configure-pages@v5.0.0
@@ -329,19 +382,28 @@ jobs:
 
   release:
     needs: [check, build, pages]
-    if: needs.check.outputs.already_published != 'true'
+    # Solo si la Release aún no tiene la APK y el tag no está bloqueado.
+    # Con APK construida aquí se adjunta; sin secretos se crea la
+    # Release sin APK, esperando la firmada en local.
+    if: >-
+      always() && needs.check.result == 'success' &&
+      needs.pages.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      needs.check.outputs.apk_in_release != 'true' &&
+      needs.check.outputs.release_blocked != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - name: Download APK construida en build
+        if: needs.build.result == 'success'
         uses: actions/download-artifact@v4.3.0
         with:
-          name: publicacion
+          name: apk
 
       - name: Retirar publicación incompleta del mismo commit (si la hay)
-        if: needs.check.outputs.resume_incomplete == 'true'
+        if: needs.check.outputs.resume_incomplete == 'true' && needs.build.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
@@ -349,6 +411,7 @@ jobs:
           gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
 
       - name: Create Release with APK
+        if: needs.build.result == 'success'
         uses: softprops/action-gh-release@v2.6.2
         with:
           tag_name: v${{ needs.check.outputs.version }}
@@ -363,7 +426,22 @@ jobs:
           files: app-debug.apk
           fail_on_unmatched_files: true
 
+      - name: Create Release sin APK (se adjunta la firmada en local)
+        if: needs.build.result == 'skipped'
+        uses: softprops/action-gh-release@v2.6.2
+        with:
+          tag_name: v${{ needs.check.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Suscripciones v${{ needs.check.outputs.version }}
+          body: |
+            Calendario de suscripciones v${{ needs.check.outputs.version }}.
+
+            - Android: la APK firmada se adjunta a esta Release en cuanto esté construida en local. Desde la 1.0.4 la app se actualiza sola al abrirla; solo habrá que reinstalar cuando una versión lo avise dentro de la app.
+            - iPhone y ordenador: usa la web y añádela a la pantalla de inicio desde Safari.
+            App y web son la misma versión.
+
       - name: Verify Release APK size
+        if: needs.build.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
