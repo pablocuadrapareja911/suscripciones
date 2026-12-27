@@ -26,6 +26,9 @@ import {
   fileToBase64, getSessionToken, requestPersistentStorage, setSessionToken,
 } from "./api";
 import type { Household, HouseholdMember, User } from "./types";
+import {
+  HOUSEHOLD_CHANGED_EVENT, initialAuthStatus, STARTUP_CACHE_KEY,
+} from "./startup-cache";
 
 // ---------- Lectura flexible de respuestas del servidor ----------
 // El servidor es nuevo: aceptamos las formas razonables de respuesta
@@ -335,12 +338,17 @@ const cachedUser = (): User | null => {
 // La copia sin conexión es de la cuenta anterior: al cambiar de cuenta
 // se borra para no enseñar datos de otra persona en el mismo móvil.
 const clearOfflineCache = () => {
-  try { window.localStorage.removeItem("subs-cache-v2"); } catch { /* nada */ }
+  try { window.localStorage.removeItem(STARTUP_CACHE_KEY); } catch { /* nada */ }
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<AuthState["status"]>(() => (getSessionToken() ? "loading" : "out"));
+  // Arranque rápido: con sesión conocida (token + usuario guardados)
+  // se entra al instante y «me» verifica en segundo plano en
+  // paralelo con los datos; si la sesión caducó de verdad, el 401
+  // confirmado expulsa a acceso como antes (evento de api.ts).
+  const [status, setStatus] = useState<AuthState["status"]>(() =>
+    initialAuthStatus(Boolean(getSessionToken()), cachedUser() !== null));
   const [user, setUserState] = useState<User | null>(() => (getSessionToken() ? cachedUser() : null));
   const [notice, setNotice] = useState("");
 
@@ -971,6 +979,7 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     setConfirmLeave(false);
     setConfirmRemove(null);
     clearOfflineCache();
+    try { window.dispatchEvent(new Event(HOUSEHOLD_CHANGED_EVENT)); } catch { /* nada */ }
     void queryClient.invalidateQueries();
     return active;
   };

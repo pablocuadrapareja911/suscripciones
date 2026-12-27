@@ -14,6 +14,7 @@ import type {
   Attachment, BackupAttachment, ChargeRecord, Payload, PriceChange,
   Settings, Status, Sub, TrashItem,
 } from "./types";
+import { STARTUP_CACHE_KEY } from "./startup-cache";
 
 declare const __SERVER_URL__: string | undefined;
 declare const __APP_VERSION__: string | undefined;
@@ -111,7 +112,7 @@ export const setSessionToken = (token: string | null): boolean => {
         // Almacenamiento lleno (el origen github.io se comparte con
         // las demás webs de Pablo): la sesión manda sobre la copia
         // sin conexión y el borrador, se liberan y se reintenta.
-        window.localStorage.removeItem("subs-cache-v2");
+        window.localStorage.removeItem(STARTUP_CACHE_KEY);
         window.localStorage.removeItem("sub-draft-v2");
         window.localStorage.setItem(TOKEN_KEY, token);
       }

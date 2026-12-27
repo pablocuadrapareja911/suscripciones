@@ -1,6 +1,6 @@
 {
   "name": "suscripciones",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "private": true,
   "description": "Calendario de suscripciones: app Android y web al unísono (misma www/), patrón Home Stuff.",
   "type": "module",
@@ -10,7 +10,7 @@
     "build:apk": "bun ./build-client.mjs && npx cap sync android && cd android && ./gradlew assembleDebug",
     "sync": "npx cap sync android",
     "typecheck": "bun x tsc --noEmit -p tsconfig.json",
-    "test": "bun test src/engine.test.ts src/csv.test.ts src/logos.test.ts src/swipe.test.ts src/api.test.ts src/presentation.test.ts src/ota.test.ts src/deep-link.test.ts src/scroll-lock.test.ts"
+    "test": "bun test src/engine.test.ts src/csv.test.ts src/logos.test.ts src/swipe.test.ts src/api.test.ts src/presentation.test.ts src/ota.test.ts src/deep-link.test.ts src/scroll-lock.test.ts src/startup-cache.test.ts"
   },
   "dependencies": {
     "@capacitor/action-sheet": "7.0.4",

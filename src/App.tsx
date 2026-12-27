@@ -19,6 +19,11 @@ import { expandedDayOrigin, pageTurnDecision } from "./presentation";
 import { AnimatedMoney, SubIcon, Icon, Chevron, SectionTitle } from "./ui";
 import { AccountSection, Avatar, useAuth } from "./auth";
 import { useBodyScrollLock } from "./scroll-lock";
+import {
+  HOUSEHOLD_CHANGED_EVENT, mergeStartupSnapshot, ownerKeyFor,
+  readStartupSnapshot, shouldFetchExtras, shouldFetchTrash,
+  writeStartupSnapshot, type StartupSnapshot,
+} from "./startup-cache";
 
 export function App() {
   const queryClient = useQueryClient();
@@ -81,45 +86,64 @@ export function App() {
         if (!cancelled && servedName && servedName !== currentName) setUpdateAvailable(true);
       } catch { /* sin conexión: se sigue con esta versión */ }
     };
-    void check();
+    // Diferida: no compite con los datos de Inicio al abrir; el
+    // aviso de versión nueva puede esperar unos segundos.
+    const firstCheck = window.setTimeout(() => { void check(); }, 3_000);
     const onVisible = () => { if (document.visibilityState === "visible") void check(); };
+    // pageshow al cargar es la apertura normal (ya va diferida);
+    // solo interesa al volver de la caché de atrás/adelante.
+    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) void check(); };
     document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("pageshow", check);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       cancelled = true;
+      window.clearTimeout(firstCheck);
       document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("pageshow", check);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, []);
 
+  // Arranque rápido: Inicio se pinta al instante con la última
+  // copia guardada en este dispositivo y se actualiza sola cuando
+  // llega lo nuevo. Las peticiones salen en paralelo con la
+  // comprobación de sesión (auth.tsx ya no bloquea si hay sesión
+  // conocida); papelera y extras no bloquean Inicio.
+  const [cached, setCached] = useState<StartupSnapshot | null>(() =>
+    readStartupSnapshot(window.localStorage, ownerKeyFor(user)));
+  useEffect(() => {
+    const onHouseholdChanged = () => setCached(null);
+    window.addEventListener(HOUSEHOLD_CHANGED_EVENT, onHouseholdChanged);
+    return () => window.removeEventListener(HOUSEHOLD_CHANGED_EVENT, onHouseholdChanged);
+  }, []);
   const query = useQuery({ queryKey: ["subscriptions"], queryFn: () => api.listSubscriptions({}) });
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: () => api.getSettings({}) });
-  const extrasQuery = useQuery({ queryKey: ["extras"], queryFn: () => api.listExtras({}) });
-  const trashQuery = useQuery({ queryKey: ["trash"], queryFn: () => api.listTrash({}) });
-  // Modo sin conexión: última copia guardada en este dispositivo.
-  type CachedData = {
-    subs: Sub[]; settings: Settings;
-    priceChanges?: PriceChange[]; chargeRecords?: ChargeRecord[];
-  };
-  const [cached, setCached] = useState<CachedData | null>(() => {
-    try {
-      const raw = window.localStorage.getItem("subs-cache-v2");
-      return raw ? (JSON.parse(raw) as CachedData) : null;
-    } catch { return null; }
+  const extrasQuery = useQuery({
+    queryKey: ["extras"],
+    queryFn: () => api.listExtras({}),
+    enabled: shouldFetchExtras({
+      tab,
+      detailOpen: detail !== null,
+      homeDataSettled: query.isSuccess || query.isError,
+    }),
+  });
+  const trashQuery = useQuery({
+    queryKey: ["trash"],
+    queryFn: () => api.listTrash({}),
+    enabled: shouldFetchTrash(tab),
   });
   const offline = query.isError && cached !== null;
-  const subs = query.data?.subscriptions ?? (offline ? cached?.subs ?? [] : []);
+  const subs = query.data?.subscriptions ?? cached?.subs ?? [];
   const defaultSettings: Settings = {
     budgetCents: null, currency: "EUR", paydayDay: null, email: "",
     weeklySummary: false, usdRateMilli: 920, gbpRateMilli: 1170,
   };
-  const settings: Settings = settingsQuery.data ?? (offline ? cached?.settings ?? defaultSettings : defaultSettings);
+  const settings: Settings = settingsQuery.data ?? cached?.settings ?? defaultSettings;
   const currency = settings.currency;
   const fmt = useMemo(() => fmtFor(currency), [currency]);
   const priceChanges: PriceChange[] = extrasQuery.data?.priceChanges
-    ?? (offline ? cached?.priceChanges ?? [] : []);
+    ?? cached?.priceChanges ?? [];
   const chargeRecords: ChargeRecord[] = extrasQuery.data?.chargeRecords
-    ?? (offline ? cached?.chargeRecords ?? [] : []);
+    ?? cached?.chargeRecords ?? [];
   const attachments: Attachment[] = extrasQuery.data?.attachments ?? [];
   // Alimenta el motor único antes de cualquier cálculo de este render.
   configureEngine(
@@ -127,16 +151,25 @@ export function App() {
     priceChanges,
     chargeRecords,
   );
+  const cachedRef = useRef(cached);
+  cachedRef.current = cached;
   useEffect(() => {
     if (query.data && settingsQuery.data) {
-      const snapshot: CachedData = {
-        subs: query.data.subscriptions, settings: settingsQuery.data,
-        priceChanges: extrasQuery.data?.priceChanges ?? [],
-        chargeRecords: extrasQuery.data?.chargeRecords ?? [],
-      };
+      // Si extras aún no llegó (va diferido), la copia conserva los
+      // extras anteriores en vez de guardar listas vacías.
+      const snapshot = mergeStartupSnapshot(cachedRef.current, {
+        subs: query.data.subscriptions,
+        settings: settingsQuery.data,
+        extras: extrasQuery.data ?? null,
+        ownerKey: ownerKeyFor(user),
+        now: Date.now(),
+      });
       setCached(snapshot);
-      try { window.localStorage.setItem("subs-cache-v2", JSON.stringify(snapshot)); } catch { /* sin espacio */ }
+      writeStartupSnapshot(window.localStorage, snapshot);
     }
+    // user solo aporta la dueña de la copia; no debe re-guardar al
+    // refrescarse el perfil.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data, settingsQuery.data, extrasQuery.data]);
   const active = subs.filter((s) => isEffectivelyActive(s, today));
   const inactive = subs.filter((s) => !isEffectivelyActive(s, today));
@@ -1085,9 +1118,9 @@ export function App() {
               )}
             </section>
 
-            {query.isPending ? (
+            {query.isPending && !cached ? (
               <p className="order-7 mt-8 text-center text-[var(--dim)]">Cargando tus suscripciones…</p>
-            ) : query.isError ? (
+            ) : query.isError && !cached ? (
               <div className="order-7 mt-8 text-center">
                 <p className="text-[var(--dim)]">No se pudieron cargar las suscripciones.</p>
                 <button type="button" onClick={() => query.refetch()} className="spring mt-3 rounded-full bg-[var(--accent)] px-5 py-2 font-semibold text-white">Reintentar</button>
@@ -1149,7 +1182,7 @@ export function App() {
                 )}
               </>
             )}
-            {!query.isPending && (!query.isError || offline) && subs.length === 0 && (
+            {(query.data || cached) && subs.length === 0 && (
             <div key="onboarding" className="anim-tab order-[13] mt-4">
             <section aria-label="Empieza aquí" className="relative overflow-hidden rounded-[32px] bg-[#101018] p-6 text-white shadow-2xl">
               <div aria-hidden className="absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[#0a84ff]/35 blur-3xl" />

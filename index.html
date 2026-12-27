@@ -16,6 +16,11 @@
     <meta name="apple-mobile-web-app-title" content="Suscripciones" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Calendario de suscripciones</title>
+    <!-- Arranque rápido: conectar con el servidor (DNS + TLS) en
+         paralelo mientras baja y se parsea el JS, para que la
+         primera petición de datos no pague la conexión entera. -->
+    <link rel="preconnect" href="https://suscripciones-server.onrender.com" crossorigin />
+    <link rel="dns-prefetch" href="https://suscripciones-server.onrender.com" />
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
