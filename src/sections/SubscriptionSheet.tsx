@@ -6,6 +6,7 @@ import { COLORS, CATEGORIES, CYCLE_LABEL, CYCLE_SHORT, CHANNEL_LABEL, STATUS_LAB
 import { PresetPicker } from "./PresetPicker";
 import { FIELDS, annualDeltaVsStart, fmtFor, originalAmount, parseDateKey, dateKey, personalAmount, nextCharge, longDate, shortDate, parseAmount, payloadFromSub } from "../lib";
 import { SubIcon, LogoTile, Chevron } from "../ui";
+import { useBodyScrollLock } from "../scroll-lock";
 import { LOGOS, logoById, matchLogo } from "../logos";
 
 export function SubscriptionSheet({ sheet, currency, existing, onClose, onSaved }: {
@@ -15,6 +16,7 @@ export function SubscriptionSheet({ sheet, currency, existing, onClose, onSaved 
   onClose: () => void;
   onSaved: (msg: string, deleted?: Payload) => void;
 }) {
+  useBodyScrollLock();
   const editing = sheet.mode === "edit" ? sheet.sub : null;
   const preset = sheet.mode === "add" ? sheet.preset : undefined;
   const presetDay = sheet.mode === "add" ? sheet.presetDay : null;
@@ -268,8 +270,8 @@ export function SubscriptionSheet({ sheet, currency, existing, onClose, onSaved 
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={editing ? `Editar ${editing.name}` : "Añadir suscripción"}>
-      <button type="button" aria-label="Cerrar" onClick={onClose} className="anim-fade absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
-      <div className="anim-sheet relative max-h-[94dvh] w-full max-w-lg overflow-y-auto rounded-t-[32px] bg-[var(--surface)] p-5 pb-safe sm:rounded-[32px]">
+      <button type="button" aria-label="Cerrar" onClick={onClose} className="sheet-backdrop anim-fade absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
+      <div className="sheet-panel anim-sheet relative max-h-[94dvh] w-full max-w-lg overflow-y-auto rounded-t-[32px] bg-[var(--surface)] p-5 pb-safe sm:rounded-[32px]">
         <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-[var(--border)] sm:hidden" aria-hidden />
         <div className="flex items-center gap-3">
           <SubIcon sub={previewSub} size={48} dimmed={status !== "active"} />

@@ -18,6 +18,7 @@ import { BIG_CHARGE_WARN_DAYS, buildAlerts, downloadAllIcs, downloadReminderIcs,
 import { expandedDayOrigin, pageTurnDecision } from "./presentation";
 import { AnimatedMoney, SubIcon, Icon, Chevron, SectionTitle } from "./ui";
 import { AccountSection, Avatar, useAuth } from "./auth";
+import { useBodyScrollLock } from "./scroll-lock";
 
 export function App() {
   const queryClient = useQueryClient();
@@ -57,6 +58,8 @@ export function App() {
   };
   // Hoja de recordatorios de renovación (captura Renewly).
   const [remindersOpen, setRemindersOpen] = useState(false);
+  // Con cualquier hoja abierta el fondo no se mueve (fallo del vídeo de Pablo).
+  useBodyScrollLock(remindersOpen);
   const [reminderChoice, setReminderChoice] = useState(1);
   const [savingReminders, setSavingReminders] = useState(false);
   // En iPhone, la web añadida a pantalla de inicio puede reabrirse
@@ -1183,9 +1186,9 @@ export function App() {
       {remindersOpen && (
         <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Recordatorios de renovación">
           <button type="button" aria-label="Cerrar recordatorios"
-            className="anim-fade absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+            className="sheet-backdrop anim-fade absolute inset-0 bg-black/45 backdrop-blur-[2px]"
             onClick={() => setRemindersOpen(false)} />
-          <div className="anim-sheet relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[30px] bg-white p-6 pb-8 text-[#17172a] shadow-2xl sm:rounded-[30px]">
+          <div className="sheet-panel anim-sheet relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[30px] bg-white p-6 pb-8 text-[#17172a] shadow-2xl sm:rounded-[30px]">
             <div className="flex items-start justify-between gap-3">
               <h2 className="text-[22px] font-extrabold tracking-tight">Recordatorios de renovación</h2>
               <button type="button" onClick={() => setRemindersOpen(false)}

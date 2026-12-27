@@ -6,6 +6,7 @@ import { CYCLE_LABEL, CYCLE_SHORT, CHANNEL_LABEL, CANCEL_STEPS, STATUS_LABEL } f
 import { annualDeltaVsStart, currentAmount, fmtFor, getRates, originalAmount, startOfDay, diffDays, parseDateKey, dateKey, personalAmount, monthlyEquivalent, occurrencesBetween, nextCharge, billingDayLabel, relativeDay, longDate, shortDate, parseAmount } from "../lib";
 import { downloadReminderIcs } from "../alerts";
 import { SubIcon, Icon, Chevron } from "../ui";
+import { useBodyScrollLock } from "../scroll-lock";
 
 export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRecords, attachments, onClose, onEdit, onStatus, onCancelUntil, onDuplicate, onMarkCharge, onPriceChange, onMarkUsed, onFlash, onInvalidate, busy }: {
   sub: Sub; today: Date; fmt: (n: number) => string; currency: Currency;
@@ -20,6 +21,7 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
   onFlash: (msg: string) => void; onInvalidate: () => void;
   busy: boolean;
 }) {
+  useBodyScrollLock();
   const [cancelling, setCancelling] = useState(false);
   const [paidUntil, setPaidUntil] = useState("");
   const [icsDone, setIcsDone] = useState(false);
@@ -106,8 +108,8 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={`Ficha de ${sub.name}`}>
-      <button type="button" aria-label="Cerrar ficha" onClick={onClose} className="anim-fade absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
-      <div className="anim-sheet relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[32px] bg-[var(--surface)] p-5 pb-safe sm:rounded-[32px]">
+      <button type="button" aria-label="Cerrar ficha" onClick={onClose} className="sheet-backdrop anim-fade absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
+      <div className="sheet-panel anim-sheet relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[32px] bg-[var(--surface)] p-5 pb-safe sm:rounded-[32px]">
         <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-[var(--border)] sm:hidden" aria-hidden />
         <div className="relative overflow-hidden rounded-[26px] p-5 text-white" style={{ background: `linear-gradient(140deg, ${sub.color}, #101018 130%)` }}>
           <div className="flex items-start gap-3">

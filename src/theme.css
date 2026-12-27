@@ -145,6 +145,17 @@
 .anim-month-next { animation: flip-next 0.58s cubic-bezier(0.32, 0.72, 0, 1) backwards; transform-origin: top center; will-change: transform, opacity; backface-visibility: hidden; }
 .anim-month-prev { animation: flip-prev 0.58s cubic-bezier(0.32, 0.72, 0, 1) backwards; transform-origin: top center; will-change: transform, opacity; backface-visibility: hidden; }
 .anim-sheet { animation: sheet-up 0.5s cubic-bezier(0.32, 0.72, 0, 1) both; }
+/* Hojas/modales: el gesto se queda dentro de la hoja. Sin esto, al
+   llegar al final del contenido (o si no hay nada que desplazar) el
+   deslizamiento se encadena a la página y el fondo se mueve detrás
+   (vídeo de Pablo, Android, 1.0.4). El fondo además queda fijo con
+   useBodyScrollLock (src/scroll-lock.ts). */
+.sheet-panel {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.sheet-backdrop { touch-action: none; overscroll-behavior: none; }
 .anim-fade { animation: fade-in 0.25s ease both; }
 .anim-rise { animation: rise-in 0.45s cubic-bezier(0.32, 0.72, 0, 1) both; }
 .today-ring { animation: pulse-ring 1.6s ease-out infinite; }
