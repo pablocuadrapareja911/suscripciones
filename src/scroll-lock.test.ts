@@ -1,72 +1,36 @@
-// Caso de Pablo (vídeo, Android, 1.0.4): hoja «Nueva suscripción»
-// abierta y al deslizar se movía el fondo. El bloqueo debe fijar el
-// fondo donde estaba, aguantar hojas encadenadas y devolver el
-// scroll exacto al cerrar la última.
+// Casos de Pablo:
+// 1. Vídeo Android 1.0.4: hoja «Nueva suscripción» abierta y al
+//    deslizar se movía el fondo. El gesto fuera de la hoja, o
+//    dentro cuando la hoja ya no puede desplazar más, se bloquea.
+// 2. iPhone 1.0.5: en Inicio, deslizar hacia arriba rebotaba de
+//    vuelta abajo. La causa fue fijar el body (position: fixed);
+//    el bloqueo ya no toca body/html, solo intercepta el gesto
+//    mientras la hoja está abierta.
 import { describe, expect, test } from "bun:test";
-import { createScrollLock, type ScrollLockEnv } from "./scroll-lock";
+import { gestureShouldBeBlocked } from "./scroll-lock";
 
-function fakeEnv(scrollY = 640) {
-  const calls: Array<[number, number]> = [];
-  const env: ScrollLockEnv = {
-    body: { style: {} },
-    documentElement: { style: {}, clientWidth: 400 },
-    innerWidth: 400,
-    scrollY,
-    scrollTo: (x, y) => { calls.push([x, y]); env.scrollY = y; },
-  };
-  return { env, calls };
-}
+const panel = (scrollTop: number, scrollHeight = 1000, clientHeight = 600) =>
+  ({ scrollTop, scrollHeight, clientHeight });
 
 describe("bloqueo de scroll del fondo", () => {
-  test("al abrir la hoja el fondo queda fijo en su sitio", () => {
-    const { env } = fakeEnv(640);
-    const lock = createScrollLock(() => env);
-    lock();
-    expect(env.body.style.position).toBe("fixed");
-    expect(env.body.style.top).toBe("-640px");
-    expect(env.body.style.overflow).toBe("hidden");
-    expect(env.documentElement.style.overflow).toBe("hidden");
+  test("fuera de la hoja (fondo oscuro) el gesto siempre se bloquea", () => {
+    expect(gestureShouldBeBlocked(null, 40)).toBe(true);
+    expect(gestureShouldBeBlocked(null, -40)).toBe(true);
   });
 
-  test("al cerrar, el fondo vuelve exactamente a donde estaba", () => {
-    const { env, calls } = fakeEnv(640);
-    const lock = createScrollLock(() => env);
-    const unlock = lock();
-    env.scrollY = 0; // el navegador pone el scroll a 0 al fijar el body
-    unlock();
-    expect(calls).toEqual([[0, 640]]);
-    expect(env.body.style.position).toBe("");
-    expect(env.body.style.top).toBe("");
-    expect(env.documentElement.style.overflow).toBe("");
+  test("dentro de la hoja se deja desplazar su contenido", () => {
+    expect(gestureShouldBeBlocked(panel(0), 40)).toBe(false); // bajar contenido
+    expect(gestureShouldBeBlocked(panel(400), -40)).toBe(false); // subir contenido
   });
 
-  test("hojas encadenadas: cerrar una no suelta el fondo", () => {
-    const { env, calls } = fakeEnv(300);
-    const lock = createScrollLock(() => env);
-    const unlockDetail = lock();
-    const unlockEdit = lock();
-    unlockDetail();
-    expect(env.body.style.position).toBe("fixed");
-    expect(calls).toEqual([]);
-    unlockEdit();
-    expect(calls).toEqual([[0, 300]]);
+  test("al llegar al final de la hoja el gesto no se encadena al fondo", () => {
+    expect(gestureShouldBeBlocked(panel(400), 40)).toBe(true); // ya abajo del todo
+    expect(gestureShouldBeBlocked(panel(0), -40)).toBe(true); // ya arriba del todo
   });
 
-  test("desbloquear dos veces no rompe ni mueve el fondo", () => {
-    const { env, calls } = fakeEnv(120);
-    const lock = createScrollLock(() => env);
-    const unlock = lock();
-    unlock();
-    unlock();
-    expect(calls).toEqual([[0, 120]]);
-  });
-
-  test("reabrir guarda la posición nueva, no la vieja", () => {
-    const { env, calls } = fakeEnv(100);
-    const lock = createScrollLock(() => env);
-    lock()();
-    env.scrollY = 900;
-    lock()();
-    expect(calls).toEqual([[0, 100], [0, 900]]);
+  test("hoja sin nada que desplazar: el gesto se bloquea (vídeo de Pablo)", () => {
+    const fits = panel(0, 500, 600);
+    expect(gestureShouldBeBlocked(fits, 40)).toBe(true);
+    expect(gestureShouldBeBlocked(fits, -40)).toBe(true);
   });
 });

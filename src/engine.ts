@@ -42,6 +42,7 @@ export interface ChargeRecordLike {
   chargeDate: string;
   status: "paid" | "failed" | "skipped";
   amountCents: number;
+  settled?: boolean;
 }
 
 export interface Rates {
@@ -274,6 +275,8 @@ export interface Occurrence<S extends SubLike = SubLike> {
   date: Date;
   amountCents: number;
   recordStatus: "paid" | "failed" | "skipped" | null;
+  /** Compartida: Bizum ya saldado en este cobro. */
+  settled: boolean;
 }
 
 export function occurrencesBetween<S extends SubLike>(
@@ -302,6 +305,7 @@ export function occurrencesBetween<S extends SubLike>(
               ? convertCents(record.amountCents, sub.currency, rates)
               : personalAmount(sub, rates, date, priceChanges),
             recordStatus: record?.status ?? null,
+            settled: record?.settled === true,
           });
         }
       }

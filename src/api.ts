@@ -361,6 +361,8 @@ export const api = {
     callAction<{ priceChanges: PriceChange[]; chargeRecords: ChargeRecord[]; attachments: Attachment[] }>("listExtras", args),
   setChargeRecord: (args: { subscriptionId: number; chargeDate: string; status: "paid" | "failed" | "skipped" | null; amountCents: number }) =>
     callAction<{ ok: boolean }>("setChargeRecord", { ...args }),
+  setChargeSettlement: (args: { subscriptionId: number; chargeDate: string; settled: boolean; amountCents: number }) =>
+    callAction<{ ok: boolean }>("setChargeSettlement", { ...args }),
   addPriceChange: (args: { subscriptionId: number; newCents: number; effectiveDate: string }) =>
     callAction<{ ok: boolean }>("addPriceChange", { ...args }),
   uploadAttachment: (args: { subscriptionId: number; kind: Attachment["kind"]; fileName: string; mimeType: string; dataBase64: string }) =>

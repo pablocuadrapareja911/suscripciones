@@ -384,6 +384,20 @@ export function App() {
     },
     onError: (e) => flash(e instanceof Error ? e.message : "No se pudo marcar el cobro"),
   });
+  const settlementMutation = useMutation({
+    mutationFn: async (args: { sub: Sub; date: Date; settled: boolean; amountCents: number }) =>
+      await api.setChargeSettlement({
+        subscriptionId: args.sub.id, chargeDate: dateKey(args.date),
+        settled: args.settled, amountCents: args.amountCents,
+      }),
+    onSuccess: (_d, vars) => {
+      invalidate();
+      flash(vars.settled
+        ? isPayerMe(vars.sub.payerName) ? "Marcado: te lo han devuelto" : "Bizum marcado como enviado"
+        : "Marca de Bizum quitada");
+    },
+    onError: (e) => flash(e instanceof Error ? e.message : "No se pudo marcar el Bizum"),
+  });
   const priceChangeMutation = useMutation({
     mutationFn: async (args: { sub: Sub; newCents: number; effectiveDate: string }) =>
       await api.addPriceChange({ subscriptionId: args.sub.id, newCents: args.newCents, effectiveDate: args.effectiveDate }),
@@ -923,7 +937,19 @@ export function App() {
                             className="spring flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left hover:bg-white/8"
                             aria-label={`Ver ficha de ${occ.sub.name}, ${fmt(occ.amountCents)}`}>
                             <SubIcon sub={occ.sub} size={36} dimmed={isPast} delay={idx * 60} />
-                            <span className="min-w-0 flex-1 truncate font-semibold">{occ.sub.name}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-semibold">{occ.sub.name}</span>
+                              {occ.sub.status === "cancelled" && (
+                                <span className="block text-[11px] font-black text-[#ff8fab]">CANCELADA{occ.sub.endDate ? ` · acceso hasta el ${shortDate(parseDateKey(occ.sub.endDate) ?? today)}` : ""}</span>
+                              )}
+                              {occ.sub.splitCount > 1 && (
+                                <span className={`block text-[11px] font-black ${occ.settled ? "text-[#7be495]" : "text-[#ffcf87]"}`}>
+                                  {occ.settled
+                                    ? isPayerMe(occ.sub.payerName) ? "PAGADO ✓" : "BIZUM ENVIADO ✓"
+                                    : isPayerMe(occ.sub.payerName) ? "TE DEBEN TU PARTE" : `BIZUM PENDIENTE A ${occ.sub.payerName.toUpperCase()}`}
+                                </span>
+                              )}
+                            </span>
                             <span className="font-bold">{fmt(occ.amountCents)}</span>
                           </button>
                         </li>
@@ -971,8 +997,24 @@ export function App() {
                           {occ.sub.splitCount > 1 && <span className="block text-[11px] text-white/50">tu parte</span>}
                         </span>
                       </button>
-                      {selectedDate <= startOfDay(today) && (
+                      {(selectedDate <= startOfDay(today) || occ.sub.splitCount > 1 || occ.sub.status === "cancelled") && (
                         <span className="flex flex-wrap items-center gap-1.5 px-2 pb-2">
+                          {occ.sub.status === "cancelled" && (
+                            <span className="rounded-full bg-[#ff375f]/25 px-2 py-0.5 text-[11px] font-black text-[#ff8fab]">
+                              CANCELADA{occ.sub.endDate ? ` · ACCESO HASTA EL ${shortDate(parseDateKey(occ.sub.endDate) ?? today).toUpperCase()}` : ""}
+                            </span>
+                          )}
+                          {occ.sub.splitCount > 1 && (
+                            <button type="button"
+                              onClick={() => settlementMutation.mutate({ sub: occ.sub, date: occ.date, settled: !occ.settled, amountCents: occ.amountCents })}
+                              aria-pressed={occ.settled}
+                              aria-label={occ.settled ? `Desmarcar el Bizum de ${occ.sub.name}` : isPayerMe(occ.sub.payerName) ? `Marcar que te han devuelto tu parte de ${occ.sub.name}` : `Marcar Bizum enviado a ${occ.sub.payerName} por ${occ.sub.name}`}
+                              className={`spring rounded-full px-2.5 py-1 text-[11px] font-black ${occ.settled ? "bg-[#30d158]/25 text-[#7be495]" : "bg-[#ff9f0a]/25 text-[#ffcf87]"}`}>
+                              {occ.settled
+                                ? isPayerMe(occ.sub.payerName) ? "PAGADO ✓" : "BIZUM ENVIADO ✓"
+                                : isPayerMe(occ.sub.payerName) ? "TE DEBEN · TOCA AL COBRAR" : "BIZUM PENDIENTE · TOCA AL ENVIAR"}
+                            </button>
+                          )}
                           {occ.recordStatus && (
                             <span className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
                               occ.recordStatus === "paid" ? "bg-[#30d158]/25 text-[#7be495]"
@@ -981,7 +1023,7 @@ export function App() {
                               {occ.recordStatus === "paid" ? "PAGADO" : occ.recordStatus === "failed" ? "FALLÓ" : "SALTADO"}
                             </span>
                           )}
-                          {([
+                          {selectedDate <= startOfDay(today) && ([
                             { st: "paid" as const, label: "Pagado" },
                             { st: "failed" as const, label: "Falló" },
                             { st: "skipped" as const, label: "Saltado" },
@@ -1246,6 +1288,7 @@ export function App() {
           onCancelUntil={(until) => cancelUntilMutation.mutate({ sub: detailSub, until })}
           onDuplicate={() => duplicateMutation.mutate(detailSub)}
           onMarkCharge={(date, status, amountCents) => chargeRecordMutation.mutate({ sub: detailSub, date, status, amountCents })}
+          onSettle={(date, settled, amountCents) => settlementMutation.mutate({ sub: detailSub, date, settled, amountCents })}
           onPriceChange={(newCents, effectiveDate) => priceChangeMutation.mutate({ sub: detailSub, newCents, effectiveDate })}
           onMarkUsed={() => markUsedMutation.mutate(detailSub)}
           onFlash={flash}

@@ -3,12 +3,12 @@ import { api, fileToBase64 } from "../api";
 import { convertCents } from "../engine";
 import type { Sub, Status, Currency, PriceChange, ChargeRecord, Attachment } from "../types";
 import { CYCLE_LABEL, CYCLE_SHORT, CHANNEL_LABEL, CANCEL_STEPS, STATUS_LABEL } from "../catalog";
-import { annualDeltaVsStart, currentAmount, fmtFor, getRates, originalAmount, startOfDay, diffDays, parseDateKey, dateKey, personalAmount, monthlyEquivalent, occurrencesBetween, nextCharge, billingDayLabel, relativeDay, longDate, shortDate, parseAmount } from "../lib";
+import { annualDeltaVsStart, currentAmount, fmtFor, getRates, isPayerMe, originalAmount, startOfDay, diffDays, parseDateKey, dateKey, personalAmount, monthlyEquivalent, occurrencesBetween, nextCharge, billingDayLabel, relativeDay, longDate, shortDate, parseAmount } from "../lib";
 import { downloadReminderIcs } from "../alerts";
 import { SubIcon, Icon, Chevron } from "../ui";
 import { useBodyScrollLock } from "../scroll-lock";
 
-export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRecords, attachments, onClose, onEdit, onStatus, onCancelUntil, onDuplicate, onMarkCharge, onPriceChange, onMarkUsed, onFlash, onInvalidate, busy }: {
+export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRecords, attachments, onClose, onEdit, onStatus, onCancelUntil, onDuplicate, onMarkCharge, onSettle, onPriceChange, onMarkUsed, onFlash, onInvalidate, busy }: {
   sub: Sub; today: Date; fmt: (n: number) => string; currency: Currency;
   priceChanges: PriceChange[]; chargeRecords: ChargeRecord[]; attachments: Attachment[];
   onClose: () => void; onEdit: () => void;
@@ -16,6 +16,7 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
   onCancelUntil: (until: string) => void;
   onDuplicate: () => void;
   onMarkCharge: (date: Date, status: "paid" | "failed" | "skipped" | null, amountCents: number) => void;
+  onSettle: (date: Date, settled: boolean, amountCents: number) => void;
   onPriceChange: (newCents: number, effectiveDate: string) => void;
   onMarkUsed: () => void;
   onFlash: (msg: string) => void; onInvalidate: () => void;
@@ -126,6 +127,59 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
             {nextDate ? ` · próximo ${relativeDay(nextDate, today)}` : ""}
           </p>
         </div>
+
+        {sub.status === "cancelled" && (
+          <p role="status" className="mt-4 rounded-[22px] bg-[#ff375f]/12 px-4 py-3.5 font-bold text-[#d61c4e]">
+            Cancelada{sub.endDate && (parseDateKey(sub.endDate) ?? today) >= startOfDay(today)
+              ? ` · tienes acceso hasta el ${shortDate(parseDateKey(sub.endDate) ?? today)}`
+              : " · ya no se cobra"}
+          </p>
+        )}
+
+        {sub.splitCount > 1 && (() => {
+          const payerMe = isPayerMe(sub.payerName);
+          const myPart = personalAmount(sub);
+          const owed = Math.round(myPart * (sub.splitCount - 1));
+          const settleCharges = [
+            ...(nextDate ? [{ date: nextDate, amountCents: myPart }] : []),
+            ...recentCharges.map((o) => ({ date: o.date, amountCents: o.amountCents })),
+          ].filter((c, i, all) => all.findIndex((x) => dateKey(x.date) === dateKey(c.date)) === i);
+          return (
+            <section aria-label="Compartida y Bizum" className="mt-4 rounded-[26px] bg-[#0a84ff]/10 p-4">
+              <h3 className="font-extrabold">Compartida entre {sub.splitCount}</h3>
+              <p className="mt-1 text-sm leading-relaxed">
+                {payerMe
+                  ? <>Pagas tú{sub.sharedWith ? <> · con {sub.sharedWith}</> : null}. Tu parte es <strong>{fmt(myPart)}</strong> y te deben <strong>{fmt(owed)}</strong> en cada cobro.</>
+                  : <>Paga <strong>{sub.payerName}</strong>. Tu parte es <strong>{fmt(myPart)}</strong>: eso es lo que le envías por Bizum en cada cobro.</>}
+              </p>
+              <ul className="mt-3 space-y-2">
+                {settleCharges.map((c) => {
+                  const settled = recordFor(c.date)?.settled === true;
+                  const isNext = nextDate !== null && dateKey(c.date) === dateKey(nextDate);
+                  return (
+                    <li key={dateKey(c.date)} className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-28 flex-1 text-sm">
+                        <strong className="capitalize">{c.date.toLocaleDateString("es-ES", { day: "numeric", month: "short" })}</strong>
+                        {isNext ? " · próximo" : ""} · {fmt(payerMe ? owed : myPart)}
+                      </span>
+                      <span className={`rounded-full px-2.5 py-1 text-[11px] font-black ${settled ? "bg-[#30d158]/20 text-[#137a37]" : "bg-[#ff9f0a]/20 text-[#b25e00]"}`}>
+                        {settled ? (payerMe ? "PAGADO ✓" : "BIZUM ENVIADO ✓") : (payerMe ? `TE DEBEN ${fmt(owed)}` : "BIZUM PENDIENTE")}
+                      </span>
+                      <button type="button" aria-pressed={settled}
+                        onClick={() => onSettle(c.date, !settled, c.amountCents)}
+                        aria-label={settled
+                          ? `Desmarcar el Bizum del ${shortDate(c.date)}`
+                          : payerMe ? `Marcar que te han devuelto los ${fmt(owed)} del ${shortDate(c.date)}` : `Marcar Bizum enviado a ${sub.payerName} del ${shortDate(c.date)}`}
+                        className={`spring rounded-full px-3 py-1.5 text-xs font-bold ${settled ? "bg-[var(--surface)] text-[var(--dim)]" : "bg-[#0a84ff] text-white"}`}>
+                        {settled ? "Desmarcar" : payerMe ? "Me lo han devuelto" : "Bizum enviado"}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })()}
 
         <dl className="mt-4 divide-y divide-[var(--border)] rounded-[26px] bg-[var(--surface-2)]/55 px-4">
           {rows.map((row) => (

@@ -86,6 +86,8 @@ export type PriceChange = {
 export type ChargeRecord = {
   id: number; subscriptionId: number; chargeDate: string;
   status: "paid" | "failed" | "skipped"; amountCents: number;
+  /** Compartida: Bizum ya enviado a quien paga (o devuelto). */
+  settled?: boolean;
 };
 export type Attachment = {
   id: number; subscriptionId: number;
@@ -95,7 +97,7 @@ export type Attachment = {
 export type TrashItem = { subscription: Sub; deletedAt: string; daysLeft: number };
 
 export type Preset = { name: string; color: string; category: string; priceCents?: number; channel?: Channel; variable?: boolean; cycleHint?: Cycle; logo?: string };
-export type Occurrence = { sub: Sub; date: Date; amountCents: number; recordStatus: "paid" | "failed" | "skipped" | null };
+export type Occurrence = { sub: Sub; date: Date; amountCents: number; recordStatus: "paid" | "failed" | "skipped" | null; settled: boolean };
 
 export type Payload = {
   name: string; amountCents: number; billingDay: number; billingMonth: number | null;

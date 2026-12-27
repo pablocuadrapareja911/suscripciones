@@ -61,10 +61,15 @@
   }
   html {
     -webkit-tap-highlight-color: transparent;
+    /* En html, no en body: en iOS (pantalla de inicio) puesto en
+       body la página rebota y no deja bajar (Pablo, 1.0.5). */
+    overscroll-behavior-y: none;
+    overflow-x: clip;
   }
   body {
-    overscroll-behavior-y: none;
-    overflow-x: hidden;
+    /* clip, no hidden: hidden convierte el body en contenedor de
+       scroll en iOS y la página se mueve un poco y vuelve. */
+    overflow-x: clip;
   }
 }
 
