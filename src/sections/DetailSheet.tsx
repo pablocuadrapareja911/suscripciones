@@ -61,7 +61,7 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
   }
   if (sub.status === "cancelled" && sub.endDate) {
     const until = parseDateKey(sub.endDate);
-    if (until && until >= startOfDay(today)) rows.push({ label: "Acceso pagado hasta", value: shortDate(until) });
+    if (until && until >= startOfDay(today)) rows.push({ label: "Último día", value: shortDate(until) });
   }
   if (trial) rows.push({ label: "Fin de la prueba", value: `${shortDate(trial)} (${relativeDay(trial, today)})` });
   if (sub.startDate) rows.push({ label: "Inicio", value: shortDate(parseDateKey(sub.startDate) ?? today) });
@@ -130,8 +130,8 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
 
         {sub.status === "cancelled" && (
           <p role="status" className="mt-4 rounded-[22px] bg-[#ff375f]/12 px-4 py-3.5 font-bold text-[#d61c4e]">
-            Cancelada{sub.endDate && (parseDateKey(sub.endDate) ?? today) >= startOfDay(today)
-              ? ` · tienes acceso hasta el ${shortDate(parseDateKey(sub.endDate) ?? today)}`
+            Ya está cancelada{sub.endDate && (parseDateKey(sub.endDate) ?? today) >= startOfDay(today)
+              ? ` · último día el ${(parseDateKey(sub.endDate) ?? today).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}`
               : " · ya no se cobra"}
           </p>
         )}

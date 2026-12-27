@@ -13,7 +13,7 @@ import { DetailSheet } from "./sections/DetailSheet";
 import { SubscriptionSheet } from "./sections/SubscriptionSheet";
 import type { Sub, Settings, Status, Tab, Preset, Occurrence, PriceChange, ChargeRecord, Attachment, Payload, SheetState } from "./types";
 import { CYCLE_LABEL, CYCLE_SHORT } from "./catalog";
-import { annualDeltaVsStart, fmtFor, configureEngine, getRates, getPriceChanges, isPayerMe, originalAmount, startOfDay, daysInMonth, diffDays, parseDateKey, dateKey, monthlyEquivalent, occurrencesBetween, nextCharge, relativeDay, shortDate, monthName, payloadFromSub } from "./lib";
+import { annualDeltaVsStart, fmtFor, configureEngine, getRates, getPriceChanges, isPayerMe, originalAmount, startOfDay, daysInMonth, diffDays, parseDateKey, dateKey, cancelledEndMarkersBetween, monthlyEquivalent, occurrencesBetween, nextCharge, relativeDay, shortDate, monthName, payloadFromSub } from "./lib";
 import { BIG_CHARGE_WARN_DAYS, buildAlerts, downloadAllIcs, downloadReminderIcs, isBigCharge } from "./alerts";
 import { expandedDayOrigin, pageTurnDecision } from "./presentation";
 import { AnimatedMoney, SubIcon, Icon, Chevron, SectionTitle } from "./ui";
@@ -150,8 +150,15 @@ export function App() {
     const map = new Map<number, Occurrence[]>();
     const monthStart = new Date(y, m, 1);
     const monthEnd = new Date(y, m + 1, 0);
-    for (const occ of occurrencesBetween(subs, monthStart, monthEnd)) {
+    const monthOcc = occurrencesBetween(subs, monthStart, monthEnd);
+    for (const occ of monthOcc) {
       map.set(occ.date.getDate(), [...(map.get(occ.date.getDate()) ?? []), occ]);
+    }
+    // Canceladas: su último día sigue saliendo marcado, sin sumar.
+    for (const marker of cancelledEndMarkersBetween(subs, monthStart, monthEnd)) {
+      const day = marker.date.getDate();
+      const list = map.get(day) ?? [];
+      if (!list.some((o) => o.sub.id === marker.sub.id)) map.set(day, [...list, marker]);
     }
     for (const list of map.values()) list.sort((a, b) => b.amountCents - a.amountCents);
     return map;
@@ -162,7 +169,7 @@ export function App() {
     let t = 0, c = 0, r = 0;
     for (const list of chargesByDay.values()) {
       for (const occ of list) {
-        if (occ.recordStatus === "skipped" || occ.recordStatus === "failed") continue;
+        if (occ.cancelledEnd || occ.recordStatus === "skipped" || occ.recordStatus === "failed") continue;
         t += occ.amountCents;
         if (occ.date < startOfDay(today)) c += occ.amountCents;
         else r += occ.amountCents;
@@ -529,7 +536,7 @@ export function App() {
                           // el calendario, como en el vídeo de Rema.
                           setExpandedDay(day);
                         }}
-                        aria-label={`Día ${day}${list.length ? `, ${list.length} ${list.length === 1 ? "cobro" : "cobros"} por ${fmt(dayTotal)}${isPast ? ", ya cobrados" : ""}` : ", sin cobros"}${isToday ? ", hoy" : ""}`}
+                        aria-label={`Día ${day}${list.length ? `, ${list.map((o) => o.cancelledEnd ? `${o.sub.name} cancelada, último día` : `${o.sub.name} ${fmt(o.amountCents)}`).join(", ")}` : ", sin cobros"}${isToday ? ", hoy" : ""}`}
                         aria-pressed={isSelected}
                         aria-expanded={interactive && expandedDay === day}
                         className={`spring relative flex min-h-[72px] min-w-0 flex-col items-center gap-0.5 overflow-hidden rounded-2xl px-0.5 pb-1.5 pt-1.5 sm:min-h-[86px] ${isSelected ? "bg-[var(--accent)]/14 shadow-sm ring-2 ring-[var(--accent)]" : ""}`}>
@@ -550,7 +557,9 @@ export function App() {
                             </span>
                           )}
                         </span>
-                        {list.length > 0 && <span className={`max-w-full truncate text-[9px] font-bold leading-none ${isPast ? "text-[#b0b0ba]" : "text-[#6e6e7e]"}`}>{fmt(dayTotal)}</span>}
+                        {list.some((o) => o.cancelledEnd) && dayTotal === 0
+                          ? <span className="max-w-full truncate text-[9px] font-black leading-none text-[#d61c4e]">Cancelada</span>
+                          : list.length > 0 && <span className={`max-w-full truncate text-[9px] font-bold leading-none ${isPast ? "text-[#b0b0ba]" : "text-[#6e6e7e]"}`}>{fmt(dayTotal)}</span>}
                       </button>
                     );
                   })}
@@ -915,7 +924,9 @@ export function App() {
                           </span>
                         </h3>
                         <p className="text-sm font-bold text-white/70">
-                          {fmt(sumOccurrences(list))}{isPast ? " · ya cobrado ✓" : ""}
+                          {list.every((o) => o.cancelledEnd) && list.length > 0
+                            ? "Sin cobro · último día"
+                            : <>{fmt(sumOccurrences(list))}{isPast ? " · ya cobrado ✓" : ""}</>}
                         </p>
                       </div>
                       <button type="button" onClick={() => setExpandedDay(null)}
@@ -940,7 +951,7 @@ export function App() {
                             <span className="min-w-0 flex-1">
                               <span className="block truncate font-semibold">{occ.sub.name}</span>
                               {occ.sub.status === "cancelled" && (
-                                <span className="block text-[11px] font-black text-[#ff8fab]">CANCELADA{occ.sub.endDate ? ` · acceso hasta el ${shortDate(parseDateKey(occ.sub.endDate) ?? today)}` : ""}</span>
+                                <span className="block text-[11px] font-black text-[#ff8fab]">{occ.cancelledEnd ? "CANCELADA · ÚLTIMO DÍA" : `CANCELADA${occ.sub.endDate ? ` · acceso hasta el ${shortDate(parseDateKey(occ.sub.endDate) ?? today)}` : ""}`}</span>
                               )}
                               {occ.sub.splitCount > 1 && (
                                 <span className={`block text-[11px] font-black ${occ.settled ? "text-[#7be495]" : "text-[#ffcf87]"}`}>
@@ -950,7 +961,7 @@ export function App() {
                                 </span>
                               )}
                             </span>
-                            <span className="font-bold">{fmt(occ.amountCents)}</span>
+                            {!occ.cancelledEnd && <span className="font-bold">{fmt(occ.amountCents)}</span>}
                           </button>
                         </li>
                       ))}
@@ -967,7 +978,7 @@ export function App() {
                 <h2 className="text-lg font-bold capitalize">
                   {selectedDate.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}
                 </h2>
-                {selectedCharges.length > 0 && <span className="text-lg font-extrabold">{fmt(selectedTotal)}</span>}
+                {selectedCharges.length > 0 && selectedTotal > 0 && <span className="text-lg font-extrabold">{fmt(selectedTotal)}</span>}
               </div>
               {selectedCharges.length === 0 ? (
                 <div className="mt-2 flex items-center justify-between gap-3">
@@ -987,13 +998,15 @@ export function App() {
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-semibold">{occ.sub.name}</span>
                           <span className="block truncate text-xs text-white/55">
-                            {occ.sub.category} · {CYCLE_LABEL[occ.sub.cycle]}
-                            {selectedDate < startOfDay(today) ? " · ya cobrado" : selectedDate.getTime() === startOfDay(today).getTime() ? " · se cobra hoy" : ""}
+                            {occ.cancelledEnd
+                              ? "Ya está cancelada · último día"
+                              : <>{occ.sub.category} · {CYCLE_LABEL[occ.sub.cycle]}
+                            {selectedDate < startOfDay(today) ? " · ya cobrado" : selectedDate.getTime() === startOfDay(today).getTime() ? " · se cobra hoy" : ""}</>}
                             {occ.sub.paymentMethod ? ` · ${occ.sub.paymentMethod}` : ""}
                           </span>
                         </span>
                         <span className="text-right">
-                          <span className="block font-bold">{occ.sub.variableAmount ? "≈" : ""}{fmt(occ.amountCents)}</span>
+                          {!occ.cancelledEnd && <span className="block font-bold">{occ.sub.variableAmount ? "≈" : ""}{fmt(occ.amountCents)}</span>}
                           {occ.sub.splitCount > 1 && <span className="block text-[11px] text-white/50">tu parte</span>}
                         </span>
                       </button>
@@ -1001,10 +1014,10 @@ export function App() {
                         <span className="flex flex-wrap items-center gap-1.5 px-2 pb-2">
                           {occ.sub.status === "cancelled" && (
                             <span className="rounded-full bg-[#ff375f]/25 px-2 py-0.5 text-[11px] font-black text-[#ff8fab]">
-                              CANCELADA{occ.sub.endDate ? ` · ACCESO HASTA EL ${shortDate(parseDateKey(occ.sub.endDate) ?? today).toUpperCase()}` : ""}
+                              {occ.cancelledEnd ? "CANCELADA · ÚLTIMO DÍA" : `CANCELADA${occ.sub.endDate ? ` · ACCESO HASTA EL ${shortDate(parseDateKey(occ.sub.endDate) ?? today).toUpperCase()}` : ""}`}
                             </span>
                           )}
-                          {occ.sub.splitCount > 1 && (
+                          {!occ.cancelledEnd && occ.sub.splitCount > 1 && (
                             <button type="button"
                               onClick={() => settlementMutation.mutate({ sub: occ.sub, date: occ.date, settled: !occ.settled, amountCents: occ.amountCents })}
                               aria-pressed={occ.settled}
@@ -1023,7 +1036,7 @@ export function App() {
                               {occ.recordStatus === "paid" ? "PAGADO" : occ.recordStatus === "failed" ? "FALLÓ" : "SALTADO"}
                             </span>
                           )}
-                          {selectedDate <= startOfDay(today) && ([
+                          {!occ.cancelledEnd && selectedDate <= startOfDay(today) && ([
                             { st: "paid" as const, label: "Pagado" },
                             { st: "failed" as const, label: "Falló" },
                             { st: "skipped" as const, label: "Saltado" },

@@ -277,6 +277,31 @@ export interface Occurrence<S extends SubLike = SubLike> {
   recordStatus: "paid" | "failed" | "skipped" | null;
   /** Compartida: Bizum ya saldado en este cobro. */
   settled: boolean;
+  /** Marcador de último día de una cancelada: se ve en el calendario, no es un cobro ni suma. */
+  cancelledEnd?: boolean;
+}
+
+/**
+ * Último día de acceso de las canceladas, como marcador de calendario.
+ * Caso Pablo: Claude se cobra el día 8; si la cancela con acceso hasta
+ * el 8 de enero, ese día sigue saliendo marcada «Cancelada» y no
+ * desaparece, pero no cuenta como cobro ni en meses siguientes.
+ */
+export function cancelledEndMarkersBetween<S extends SubLike>(
+  subs: S[],
+  from: Date,
+  to: Date,
+): Occurrence<S>[] {
+  const out: Occurrence<S>[] = [];
+  for (const sub of subs) {
+    if (sub.status !== "cancelled") continue;
+    const end = parseDateKey(sub.endDate);
+    if (!end) continue;
+    if (end >= startOfDay(from) && end <= startOfDay(to)) {
+      out.push({ sub, date: end, amountCents: 0, recordStatus: null, settled: false, cancelledEnd: true });
+    }
+  }
+  return out;
 }
 
 export function occurrencesBetween<S extends SubLike>(
@@ -323,6 +348,7 @@ export function sumOccurrences(
   opts: { includeFailed?: boolean } = {},
 ): number {
   return occ.reduce((sum, o) => {
+    if (o.cancelledEnd) return sum;
     if (o.recordStatus === "skipped") return sum;
     if (o.recordStatus === "failed" && !opts.includeFailed) return sum;
     return sum + o.amountCents;

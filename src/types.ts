@@ -97,7 +97,7 @@ export type Attachment = {
 export type TrashItem = { subscription: Sub; deletedAt: string; daysLeft: number };
 
 export type Preset = { name: string; color: string; category: string; priceCents?: number; channel?: Channel; variable?: boolean; cycleHint?: Cycle; logo?: string };
-export type Occurrence = { sub: Sub; date: Date; amountCents: number; recordStatus: "paid" | "failed" | "skipped" | null; settled: boolean };
+export type Occurrence = { sub: Sub; date: Date; amountCents: number; recordStatus: "paid" | "failed" | "skipped" | null; settled: boolean; cancelledEnd?: boolean };
 
 export type Payload = {
   name: string; amountCents: number; billingDay: number; billingMonth: number | null;
