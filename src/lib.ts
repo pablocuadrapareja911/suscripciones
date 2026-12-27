@@ -3,6 +3,7 @@ import {
   amountAtDate as engineAmountAtDate,
   annualDeltaVsStartCents as engineAnnualDelta,
   cancelledEndMarkersBetween as engineCancelledEnds,
+  cancelledLastDay as engineCancelledLastDay,
   chargesPerYear as engineChargesPerYear,
   originalAmountCents as engineOriginal,
   dateKey as engineDateKey,
@@ -83,6 +84,7 @@ export const occurrencesBetween = (subs: Sub[], from: Date, to: Date): Occurrenc
 /** Marcadores de último día de canceladas para el calendario (no suman). */
 export const cancelledEndMarkersBetween = (subs: Sub[], from: Date, to: Date): Occurrence[] =>
   engineCancelledEnds(subs, from, to);
+export const cancelledLastDay = (sub: Sub): Date | null => engineCancelledLastDay(sub);
 export const nextCharge = (sub: Sub, from: Date): Date | null =>
   engineNext(sub, from, RATES, PRICE_CHANGES, CHARGE_RECORDS)?.date ?? null;
 export const billingDayLabel = (sub: Sub) =>

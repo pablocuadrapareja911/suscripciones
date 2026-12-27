@@ -3,7 +3,7 @@ import { api, fileToBase64 } from "../api";
 import { convertCents } from "../engine";
 import type { Sub, Status, Currency, PriceChange, ChargeRecord, Attachment } from "../types";
 import { CYCLE_LABEL, CYCLE_SHORT, CHANNEL_LABEL, CANCEL_STEPS, STATUS_LABEL } from "../catalog";
-import { annualDeltaVsStart, currentAmount, fmtFor, getRates, isPayerMe, originalAmount, startOfDay, diffDays, parseDateKey, dateKey, personalAmount, monthlyEquivalent, occurrencesBetween, nextCharge, billingDayLabel, relativeDay, longDate, shortDate, parseAmount } from "../lib";
+import { annualDeltaVsStart, currentAmount, fmtFor, getRates, isPayerMe, originalAmount, startOfDay, diffDays, parseDateKey, dateKey, personalAmount, monthlyEquivalent, occurrencesBetween, nextCharge, cancelledLastDay, billingDayLabel, relativeDay, longDate, shortDate, parseAmount } from "../lib";
 import { downloadReminderIcs } from "../alerts";
 import { SubIcon, Icon, Chevron } from "../ui";
 import { useBodyScrollLock } from "../scroll-lock";
@@ -59,8 +59,8 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
     if (sub.splitCount > 1) rows.push({ label: "Cada una de las demás", value: fmt(Math.round((sub.amountCents - personalAmount(sub)) / (sub.splitCount - 1))) });
     if (sub.payerName) rows.push({ label: "Quién paga", value: sub.payerName });
   }
-  if (sub.status === "cancelled" && sub.endDate) {
-    const until = parseDateKey(sub.endDate);
+  if (sub.status === "cancelled") {
+    const until = cancelledLastDay(sub);
     if (until && until >= startOfDay(today)) rows.push({ label: "Último día", value: shortDate(until) });
   }
   if (trial) rows.push({ label: "Fin de la prueba", value: `${shortDate(trial)} (${relativeDay(trial, today)})` });
@@ -130,10 +130,19 @@ export function DetailSheet({ sub, today, fmt, currency, priceChanges, chargeRec
 
         {sub.status === "cancelled" && (
           <p role="status" className="mt-4 rounded-[22px] bg-[#ff375f]/12 px-4 py-3.5 font-bold text-[#d61c4e]">
-            Ya está cancelada{sub.endDate && (parseDateKey(sub.endDate) ?? today) >= startOfDay(today)
-              ? ` · último día el ${(parseDateKey(sub.endDate) ?? today).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}`
+            Ya está cancelada{cancelledLastDay(sub) && cancelledLastDay(sub)! >= startOfDay(today)
+              ? ` · último día el ${cancelledLastDay(sub)!.toLocaleDateString("es-ES", { day: "numeric", month: "long" })}`
               : " · ya no se cobra"}
           </p>
+        )}
+
+        {sub.status !== "cancelled" && (
+          <button type="button" disabled={busy}
+            onClick={() => { setCancelling(true); setPaidUntil(dateKey(nextCharge(sub, today) ?? new Date(today.getFullYear(), today.getMonth() + 1, today.getDate()))); }}
+            className="spring mt-4 w-full rounded-2xl bg-[#ff375f] py-3.5 font-bold text-white shadow-lg shadow-[#ff375f]/30 disabled:opacity-50"
+            aria-label={`Cancelar suscripción de ${sub.name}`}>
+            Cancelar suscripción
+          </button>
         )}
 
         {sub.splitCount > 1 && (() => {

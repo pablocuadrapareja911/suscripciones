@@ -287,6 +287,25 @@ export interface Occurrence<S extends SubLike = SubLike> {
  * el 8 de enero, ese día sigue saliendo marcada «Cancelada» y no
  * desaparece, pero no cuenta como cobro ni en meses siguientes.
  */
+/** Último día de una cancelada: el guardado, o deducido del día de
+ * cobro siguiente a la cancelación (Basic-Fit de Pablo: cancelada
+ * día 7 sin fecha de fin guardada, sale el 7 como último día). */
+export function cancelledLastDay(sub: SubLike): Date | null {
+  if (sub.status !== "cancelled") return null;
+  const end = parseDateKey(sub.endDate);
+  if (end) return end;
+  const from = parseDateKey(sub.inactiveFrom);
+  if (!from) return null;
+  const raw: SubLike = { ...sub, status: "active", endDate: null, inactiveFrom: null, inactiveUntil: null, pauseUntil: null };
+  for (let i = 0; i < 25; i++) {
+    const cursor = new Date(from.getFullYear(), from.getMonth() + i, 1);
+    for (const date of chargeDatesInMonth(raw, cursor.getFullYear(), cursor.getMonth())) {
+      if (date >= startOfDay(from)) return date;
+    }
+  }
+  return null;
+}
+
 export function cancelledEndMarkersBetween<S extends SubLike>(
   subs: S[],
   from: Date,
@@ -295,7 +314,7 @@ export function cancelledEndMarkersBetween<S extends SubLike>(
   const out: Occurrence<S>[] = [];
   for (const sub of subs) {
     if (sub.status !== "cancelled") continue;
-    const end = parseDateKey(sub.endDate);
+    const end = cancelledLastDay(sub);
     if (!end) continue;
     if (end >= startOfDay(from) && end <= startOfDay(to)) {
       out.push({ sub, date: end, amountCents: 0, recordStatus: null, settled: false, cancelledEnd: true });

@@ -322,14 +322,16 @@ export function App() {
 
   const statusMutation = useMutation({
     mutationFn: async ({ sub, status, pauseUntil }: { sub: Sub; status: Status; pauseUntil?: string | null }) =>
-      await api.setSubscriptionStatus({ id: sub.id, status, pauseUntil: pauseUntil ?? null, statusEffectiveDate: dateKey(today) }),
+      status === "cancelled"
+        ? await api.updateSubscription({ id: sub.id, ...payloadFromSub(sub), status: "cancelled", active: false, endDate: dateKey(nextCharge(sub, today) ?? new Date(today.getFullYear(), today.getMonth() + 1, today.getDate())), statusEffectiveDate: dateKey(today) })
+        : await api.setSubscriptionStatus({ id: sub.id, status, pauseUntil: pauseUntil ?? null, statusEffectiveDate: dateKey(today) }),
     onSuccess: (_data, vars) => {
       invalidate();
       const prev = vars.sub.status;
       flash(
         vars.status === "active" ? `${vars.sub.name} reactivada` : vars.status === "paused" ? (vars.pauseUntil ? `${vars.sub.name} pausada hasta el ${shortDate(parseDateKey(vars.pauseUntil) ?? today)}` : `${vars.sub.name} pausada: no se cobrará`) : `${vars.sub.name} marcada como cancelada (solo en esta app)`,
         prev !== vars.status ? () => {
-          void api.setSubscriptionStatus({ id: vars.sub.id, status: prev, pauseUntil: vars.sub.pauseUntil, statusEffectiveDate: dateKey(today) }).then(() => { invalidate(); flash("Cambio deshecho"); });
+          void api.updateSubscription({ id: vars.sub.id, ...payloadFromSub(vars.sub), statusEffectiveDate: dateKey(today) }).then(() => { invalidate(); flash("Cambio deshecho"); });
         } : undefined,
       );
     },
@@ -967,6 +969,15 @@ export function App() {
                             </span>
                             {!occ.cancelledEnd && <span className="font-bold">{fmt(occ.amountCents)}</span>}
                           </button>
+                          {occ.sub.status !== "cancelled" ? (
+                            <button type="button" onClick={() => { setExpandedDay(null); setDetail(occ.sub); }}
+                              className="spring mb-1 ml-14 rounded-full bg-[#ff375f] px-3 py-1.5 text-xs font-bold text-white"
+                              aria-label={`Cancelar suscripción de ${occ.sub.name}`}>
+                              Cancelar suscripción
+                            </button>
+                          ) : (
+                            <span className="mb-1 ml-14 inline-block rounded-full bg-[#ff375f]/25 px-3 py-1.5 text-xs font-black text-[#ff8fab]">Ya está cancelada</span>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -1014,7 +1025,7 @@ export function App() {
                           {occ.sub.splitCount > 1 && <span className="block text-[11px] text-white/50">tu parte</span>}
                         </span>
                       </button>
-                      {(selectedDate <= startOfDay(today) || occ.sub.splitCount > 1 || occ.sub.status === "cancelled") && (
+                      {(selectedDate <= startOfDay(today) || occ.sub.splitCount > 1 || true) && (
                         <span className="flex flex-wrap items-center gap-1.5 px-2 pb-2">
                           {occ.sub.status === "cancelled" && (
                             <span className="rounded-full bg-[#ff375f]/25 px-2 py-0.5 text-[11px] font-black text-[#ff8fab]">
@@ -1031,6 +1042,15 @@ export function App() {
                                 ? isPayerMe(occ.sub.payerName) ? "PAGADO ✓" : "BIZUM ENVIADO ✓"
                                 : isPayerMe(occ.sub.payerName) ? "TE DEBEN · TOCA AL COBRAR" : "BIZUM PENDIENTE · TOCA AL ENVIAR"}
                             </button>
+                          )}
+                          {occ.sub.status !== "cancelled" ? (
+                            <button type="button" onClick={() => setDetail(occ.sub)}
+                              className="spring rounded-full bg-[#ff375f] px-2.5 py-1 text-[11px] font-black text-white"
+                              aria-label={`Cancelar suscripción de ${occ.sub.name}`}>
+                              Cancelar suscripción
+                            </button>
+                          ) : (
+                            <span className="rounded-full bg-[#ff375f]/25 px-2.5 py-1 text-[11px] font-black text-[#ff8fab]">Ya está cancelada</span>
                           )}
                           {occ.recordStatus && (
                             <span className={`rounded-full px-2 py-0.5 text-[11px] font-black ${

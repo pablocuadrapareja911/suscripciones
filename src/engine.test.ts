@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   amountAtDate, annualDeltaVsStartCents, chargeDatesInMonth, chargesPerYear,
-  cancelledEndMarkersBetween, convertCents, dateKey, isEffectivelyActive, monthlyEquivalent,
+  cancelledEndMarkersBetween, cancelledLastDay, convertCents, dateKey, isEffectivelyActive, monthlyEquivalent,
   occurrencesBetween, originalAmountCents, sumOccurrences,
   type Rates, type SubLike,
 } from "./engine";
@@ -103,6 +103,17 @@ describe("estados", () => {
     expect(sumOccurrences(jan)).toBe(0);
     expect(cancelledEndMarkersBetween([claude], new Date(2027, 1, 1), new Date(2027, 1, 28))).toEqual([]);
     expect(occurrencesBetween([claude], new Date(2027, 0, 1), new Date(2027, 1, 28), rates)).toEqual([]);
+  });
+  test("cancelada sin fecha de fin: último día deducido del día de cobro (Basic-Fit día 7)", () => {
+    const basicFit = { ...base, name: "Basic-Fit", billingDay: 7, status: "cancelled" as const,
+      endDate: null, inactiveFrom: "2026-12-28", inactiveUntil: null };
+    expect(dateKey(cancelledLastDay(basicFit)!)).toBe("2027-01-07");
+    const jan = cancelledEndMarkersBetween([basicFit], new Date(2027, 0, 1), new Date(2027, 0, 31));
+    expect(jan.map((o) => dateKey(o.date))).toEqual(["2027-01-07"]);
+    expect(cancelledEndMarkersBetween([basicFit], new Date(2027, 1, 1), new Date(2027, 1, 28))).toEqual([]);
+    const claude = { ...base, name: "Claude", billingDay: 8, status: "cancelled" as const,
+      endDate: "2027-01-08", inactiveFrom: "2026-12-28", inactiveUntil: null };
+    expect(dateKey(cancelledLastDay(claude)!)).toBe("2027-01-08");
   });
   test("prueba gratuita: el primer cobro es tras el fin de prueba", () => {
     const sub = { ...base, trialEndsOn: "2026-01-20" };
