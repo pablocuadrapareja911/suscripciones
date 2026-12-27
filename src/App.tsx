@@ -573,7 +573,7 @@ export function App() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-40 bg-[var(--bg)]" style={{ height: "env(safe-area-inset-top)" }} />
-      <main className="mx-auto w-full min-w-0 max-w-3xl px-3 pb-44 pt-3 sm:px-6">
+      <main className="mx-auto w-full min-w-0 max-w-3xl px-3 pb-44 sm:px-6" style={{ paddingTop: "calc(env(safe-area-inset-top) + 12px)" }}>
         {updateAvailable && (
           <div role="status" className="anim-island fixed left-1/2 top-3 z-[61] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center justify-center gap-3 rounded-full bg-[#0a84ff] px-5 py-3 text-center text-sm font-semibold text-white shadow-2xl">
             <span>Hay una versión nueva de la app</span>
@@ -605,7 +605,9 @@ export function App() {
             {/* Panel principal, como la captura Renewly: título
                 centrado, campana y +, importe grande y debajo
                 «Queda por pagar este mes», sobre crema. */}
-            <section aria-label="Resumen" className="anim-rise order-1 overflow-hidden rounded-[32px] bg-[#f7f1e8] p-4 text-[#17172a] shadow-sm sm:p-6">
+            {/* Cabecera fija completa: al bajar no se corta ni asoma
+                un trozo bajo el área segura del iPhone (Pablo, 1.0.8). */}
+            <div className="sticky z-30 order-1 mb-3 rounded-[24px] bg-[#f7f1e8]/95 p-2 text-[#17172a] shadow-sm backdrop-blur" style={{ top: "calc(env(safe-area-inset-top) + 6px)" }}>
               <div className="grid grid-cols-[44px_1fr_auto] items-center gap-2">
                 <button type="button" onClick={() => setTab("manage")}
                   className="spring flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-sm"
@@ -630,6 +632,8 @@ export function App() {
                 </span>
               </div>
 
+            </div>
+            <section aria-label="Resumen" className="anim-rise order-1 overflow-hidden rounded-[32px] bg-[#f7f1e8] p-4 text-[#17172a] shadow-sm sm:p-6">
               {next && (
                 <div className="mt-4 flex justify-center">
                   <button
