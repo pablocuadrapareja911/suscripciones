@@ -1205,7 +1205,7 @@ export function App() {
               <span className={tab === item.id ? "anim-nav-pop" : ""}><Icon path={item.path} size={16} /></span>
               <span>{item.label}</span>
               {item.id === "analysis" && alerts.length > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ff375f] px-1 text-[11px] font-black text-white">{alerts.length}</span>
+                <span className="absolute -right-1 -top-2.5 flex h-5 items-center justify-center whitespace-nowrap rounded-full bg-[#ff375f] px-1.5 text-[10px] font-black text-white ring-2 ring-[#101018]">{alerts.length} {alerts.length === 1 ? "aviso" : "avisos"}</span>
               )}
             </button>
           ))}

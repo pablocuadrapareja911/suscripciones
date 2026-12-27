@@ -258,6 +258,33 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
         <p className="mt-1 text-sm text-[var(--dim)]">Tu gasto real, la previsión y dónde puedes ahorrar.</p>
       </header>
 
+      {alerts.length > 0 && (
+        <section aria-label="Por qué hay un aviso en Análisis" className="rounded-[28px] bg-[#ff375f]/12 p-5 shadow-sm">
+          <h2 className="font-extrabold text-[#d61c4e]">
+            {alerts.length === 1 ? "Tienes 1 aviso" : `Tienes ${alerts.length} avisos`}
+          </h2>
+          <p className="mt-1 text-sm leading-relaxed">
+            El distintivo rojo «{alerts.length} {alerts.length === 1 ? "aviso" : "avisos"}» de la barra inferior
+            cuenta esto{alerts.length === 1 ? "" : "s"}:
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {alerts.map((alert) => (
+              <li key={alert.id}>
+                <button type="button" onClick={() => onOpen(alert.sub)}
+                  className="spring w-full rounded-2xl bg-[var(--surface)] px-4 py-2.5 text-left text-sm font-semibold"
+                  aria-label={`Ver ficha de ${alert.sub.name}: ${alert.title}`}>
+                  {alert.title}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-[var(--dim)]">
+            Toca un aviso para abrir su ficha y decidir. Cuando deje de aplicar (pasa la fecha,
+            marcas el uso o cancelas), el distintivo desaparece solo.
+          </p>
+        </section>
+      )}
+
       <section aria-label="Indicadores" className="grid grid-cols-2 gap-3">
         {[
           { label: "Media mensual", value: fmt(Math.round(monthlyEq)), detail: `${active.length} activas`, color: "#0a84ff" },
