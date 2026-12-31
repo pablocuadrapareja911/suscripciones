@@ -4,17 +4,16 @@
 // Funciones puras, probadas en presentation.test.ts.
 import type { Sub } from "./types";
 import { WEEKDAYS } from "./catalog";
+import { getLang, getLocale, t } from "./i18n";
 
-const MONTHS = [
-  "enero", "febrero", "marzo", "abril", "mayo", "junio",
-  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
-];
+const monthNameOf = (month: number) =>
+  new Date(2026, month - 1, 1).toLocaleDateString(getLocale(), { month: "long" });
 
 const dayText = (sub: Pick<Sub, "billingDay">) =>
-  sub.billingDay >= 32 ? "Último día" : `Día ${sub.billingDay}`;
+  sub.billingDay >= 32 ? t("Último día") : t("Día {0}", sub.billingDay);
 const dateText = (sub: Pick<Sub, "billingDay" | "billingMonth">) =>
   sub.billingMonth && sub.billingMonth >= 1 && sub.billingMonth <= 12
-    ? `${sub.billingDay >= 32 ? "Último día" : sub.billingDay} de ${MONTHS[sub.billingMonth - 1]}`
+    ? t("{0} de {1}", sub.billingDay >= 32 ? t("Último día") : sub.billingDay, monthNameOf(sub.billingMonth))
     : dayText(sub);
 
 /**
@@ -27,25 +26,25 @@ export function billingSubtitle(
   switch (sub.cycle) {
     case "monthly":
       return sub.billingDay >= 32
-        ? "Último día de cada mes"
-        : `Día ${sub.billingDay} de cada mes`;
+        ? t("Último día de cada mes")
+        : t("Día {0} de cada mes", sub.billingDay);
     case "yearly":
-      return `${dateText(sub)} · anual`;
+      return `${dateText(sub)} · ${t("anual")}`;
     case "quarterly":
       return sub.billingMonth
-        ? `${dateText(sub)} · trimestral`
-        : `${dayText(sub)} · cada 3 meses`;
+        ? `${dateText(sub)} · ${t("trimestral")}`
+        : t("{0} · cada 3 meses", dayText(sub));
     case "semiannual":
       return sub.billingMonth
-        ? `${dateText(sub)} · semestral`
-        : `${dayText(sub)} · cada 6 meses`;
+        ? `${dateText(sub)} · ${t("semestral")}`
+        : t("{0} · cada 6 meses", dayText(sub));
     case "bimonthly":
-      return `${dayText(sub)} · cada 2 meses`;
+      return t("{0} · cada 2 meses", dayText(sub));
     case "fourweekly":
-      return "Cada 28 días";
+      return t("Cada 28 días");
     case "weekly": {
-      const name = WEEKDAYS[(sub.billingWeekday ?? 1) - 1] ?? "Lunes";
-      return `Cada ${name.toLowerCase()}`;
+      const name = WEEKDAYS[(sub.billingWeekday ?? 1) - 1] ?? t("Lunes");
+      return getLang() === "en" ? t("Cada {0}", name) : t("Cada {0}", name.toLowerCase());
     }
   }
 }
@@ -59,8 +58,8 @@ export function amountSubLabel(
   monthlyEquivalentCents: number,
   fmt: (cents: number) => string,
 ): string {
-  if (sub.cycle === "monthly") return "al mes";
-  return `${fmt(Math.round(monthlyEquivalentCents))}/mes`;
+  if (sub.cycle === "monthly") return t("al mes");
+  return `${fmt(Math.round(monthlyEquivalentCents))}${t("/mes")}`;
 }
 
 /**

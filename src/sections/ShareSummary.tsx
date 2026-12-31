@@ -10,6 +10,7 @@ import {
   relativeDay, shortDate,
 } from "../lib";
 import { SubIcon } from "../ui";
+import { t } from "../i18n";
 
 export type HouseholdBalance = {
   owesMe: [string, number][];
@@ -37,8 +38,8 @@ export function sharedRows(active: Sub[], today: Date): SharedRow[] {
         total,
         mine,
         otherEach: Math.round((total - mine) / Math.max(1, sub.splitCount - 1)),
-        others: sub.sharedWith.trim() || "la otra persona",
-        payerLabel: isPayerMe(sub.payerName) ? "pago yo" : `paga ${sub.payerName.trim()}`,
+        others: sub.sharedWith.trim() || t("la otra persona"),
+        payerLabel: isPayerMe(sub.payerName) ? t("pago yo") : `paga ${sub.payerName.trim()}`,
         next: nextCharge(sub, today),
       };
     })
@@ -52,24 +53,24 @@ export function shareSummaryText(
   fmt: (n: number) => string,
 ): string {
   const lines: string[] = [
-    `Nuestras suscripciones compartidas (${shortDate(today)})`,
+    t("Nuestras suscripciones compartidas ({0})", shortDate(today)),
     "",
   ];
   for (const row of rows) {
     lines.push(
-      `• ${row.sub.name}: ${fmt(row.total)} ${CYCLE_SHORT[row.sub.cycle]} · mi parte ${fmt(row.mine)} · ${row.others}: ${fmt(row.otherEach)} · ${row.payerLabel}` +
-      (row.next ? ` · próximo cobro ${shortDate(row.next)}` : ""),
+      t("• {0}: {1} {2} · mi parte {3} · {4}: {5} · {6}", row.sub.name, fmt(row.total), CYCLE_SHORT[row.sub.cycle], fmt(row.mine), row.others, fmt(row.otherEach), row.payerLabel) +
+      (row.next ? t(" · próximo cobro {0}", shortDate(row.next)) : ""),
     );
   }
   const monthlyMine = rows.reduce((s, r) => s + monthlyEquivalent(r.sub), 0);
-  lines.push("", `Mi parte, de media: ${fmt(Math.round(monthlyMine))}/mes.`);
+  lines.push("", t("Mi parte, de media: {0}/mes.", fmt(Math.round(monthlyMine))));
   for (const [name, cents] of balance.owesMe) {
-    lines.push(`Este mes ${name} me debe ${fmt(Math.round(cents))}.`);
+    lines.push(t("Este mes {0} me debe {1}.", name, fmt(Math.round(cents))));
   }
   for (const [name, cents] of balance.iOwe) {
-    lines.push(`Este mes le debo ${fmt(Math.round(cents))} a ${name}.`);
+    lines.push(t("Este mes le debo {0} a {1}.", fmt(Math.round(cents)), name));
   }
-  lines.push("", "Resumen de mi SubCalendar.");
+  lines.push("", t("Resumen de mi SubCalendar."));
   return lines.join("\n");
 }
 
@@ -123,7 +124,7 @@ function downloadSummaryImage(
     `${weight} ${size}px -apple-system, "SF Pro Rounded", system-ui, sans-serif`;
   g.fillStyle = "#ffffff";
   g.font = font(800, 58);
-  g.fillText("Suscripciones compartidas", 72, 128);
+  g.fillText(t("Suscripciones compartidas"), 72, 128);
   g.fillStyle = "rgba(255,255,255,0.62)";
   g.font = font(500, 36);
   g.fillText(shortDate(today), 72, 188);
@@ -148,7 +149,7 @@ function downloadSummaryImage(
     g.font = font(500, 33);
     g.fillText(
       truncate(
-        `Mi parte ${fmt(row.mine)} · ${row.others} ${fmt(row.otherEach)} · ${row.payerLabel}`,
+        t("Mi parte {0} · {1} {2} · {3}", fmt(row.mine), row.others, fmt(row.otherEach), row.payerLabel),
         700,
       ),
       196, y + 116,
@@ -168,22 +169,22 @@ function downloadSummaryImage(
   const monthlyMine = rows.reduce((s, r) => s + monthlyEquivalent(r.sub), 0);
   g.fillStyle = "#ffffff";
   g.font = font(700, 40);
-  g.fillText(`Mi parte, de media: ${fmt(Math.round(monthlyMine))}/mes`, 72, y);
+  g.fillText(t("Mi parte, de media: {0}/mes", fmt(Math.round(monthlyMine))), 72, y);
   y += 64;
   g.font = font(600, 38);
   for (const [name, cents] of balance.owesMe) {
     g.fillStyle = "#7be495";
-    g.fillText(truncate(`Este mes ${name} me debe ${fmt(Math.round(cents))}`, W - 144), 72, y);
+    g.fillText(truncate(t("Este mes {0} me debe {1}", name, fmt(Math.round(cents))), W - 144), 72, y);
     y += 64;
   }
   for (const [name, cents] of balance.iOwe) {
     g.fillStyle = "#ffb340";
-    g.fillText(truncate(`Este mes le debo ${fmt(Math.round(cents))} a ${name}`, W - 144), 72, y);
+    g.fillText(truncate(t("Este mes le debo {0} a {1}", fmt(Math.round(cents)), name), W - 144), 72, y);
     y += 64;
   }
   g.fillStyle = "rgba(255,255,255,0.45)";
   g.font = font(500, 30);
-  g.fillText("Resumen de mi SubCalendar", 72, H - 64);
+  g.fillText(t("Resumen de mi SubCalendar"), 72, H - 64);
 
   const url = canvas.toDataURL("image/png");
   const a = document.createElement("a");
@@ -205,16 +206,12 @@ export function ShareSummary({ active, balance, today, fmt, onFlash }: {
 
   if (rows.length === 0) {
     return (
-      <section aria-label="Resumen para compartir" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
-        <h2 className="font-extrabold">Resumen para compartir con Rocío</h2>
+      <section aria-label={t("Resumen para compartir")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="font-extrabold">{t("Resumen para compartir con Rocío")}</h2>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-          Aquí dentro no puede entrar otra persona con su cuenta, así que lo que sí puedes hacer es
-          enviarle un resumen bonito de lo compartido y quién debe a quién.
-        </p>
+          {t("Aquí dentro no puede entrar otra persona con su cuenta, así que lo que sí puedes hacer es enviarle un resumen bonito de lo compartido y quién debe a quién.")} </p>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-          Para que salga, edita una suscripción compartida y en «Más opciones» pon entre cuántas
-          personas va, quién paga y con quién la compartes (por ejemplo, Rocío).
-        </p>
+          {t("Para que salga, edita una suscripción compartida y en «Más opciones» pon entre cuántas personas va, quién paga y con quién la compartes (por ejemplo, Rocío).")} </p>
       </section>
     );
   }
@@ -225,23 +222,21 @@ export function ShareSummary({ active, balance, today, fmt, onFlash }: {
   const copyText = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      onFlash("Resumen copiado: pégalo en WhatsApp o donde quieras");
+      onFlash(t("Resumen copiado: pégalo en WhatsApp o donde quieras"));
     } catch {
       setShowText(true);
-      onFlash("No se pudo copiar solo: copia el texto de abajo a mano");
+      onFlash(t("No se pudo copiar solo: copia el texto de abajo a mano"));
     }
   };
 
   return (
-    <section aria-label="Resumen para compartir" className="overflow-hidden rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
+    <section aria-label={t("Resumen para compartir")} className="overflow-hidden rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-lg font-extrabold">Para enviar a Rocío</h2>
+        <h2 className="text-lg font-extrabold">{t("Para enviar a Rocío")}</h2>
         <span className="shrink-0 text-sm font-semibold text-white/55">{shortDate(today)}</span>
       </div>
       <p className="mt-1 text-sm text-white/60">
-        Lo compartido y quién debe a quién, listo para enviar. Ella no entra en la app:
-        le llega este resumen y nada más.
-      </p>
+        {t("Lo compartido y quién debe a quién, listo para enviar. Ella no entra en la app: le llega este resumen y nada más.")} </p>
       <ul className="mt-4 space-y-2">
         {rows.map((row) => (
           <li key={row.sub.id} className="flex items-center gap-3 rounded-[22px] bg-white/9 px-3.5 py-3">
@@ -249,8 +244,8 @@ export function ShareSummary({ active, balance, today, fmt, onFlash }: {
             <span className="min-w-0 flex-1">
               <span className="block truncate font-bold">{row.sub.name}</span>
               <span className="block text-xs leading-snug text-white/60">
-                Mi parte {fmt(row.mine)} · {row.others} {fmt(row.otherEach)} · {row.payerLabel}
-                {row.next ? ` · próximo cobro ${relativeDay(row.next, today)}` : ""}
+                {t("Mi parte")} {fmt(row.mine)} · {row.others} {fmt(row.otherEach)} · {row.payerLabel}
+                {row.next ? t(" · próximo cobro {0}", relativeDay(row.next, today)) : ""}
               </span>
             </span>
             <span className="shrink-0 text-right">
@@ -261,36 +256,34 @@ export function ShareSummary({ active, balance, today, fmt, onFlash }: {
         ))}
       </ul>
       <p className="mt-4 text-sm text-white/70">
-        Mi parte, de media: <strong className="text-white">{fmt(Math.round(monthlyMine))}/mes</strong>
+        {t("Mi parte, de media:")} <strong className="text-white">{fmt(Math.round(monthlyMine))}{t("/mes")}</strong>
       </p>
       {(balance.owesMe.length > 0 || balance.iOwe.length > 0) && (
         <ul className="mt-1.5 space-y-1 text-sm font-semibold">
           {balance.owesMe.map(([name, cents]) => (
-            <li key={`me-${name}`} className="text-[#7be495]">Este mes {name} me debe {fmt(Math.round(cents))}</li>
+            <li key={`me-${name}`} className="text-[#7be495]">{t("Este mes")} {name}  {t("me debe")} {fmt(Math.round(cents))}</li>
           ))}
           {balance.iOwe.map(([name, cents]) => (
-            <li key={`owe-${name}`} className="text-[#ffb340]">Este mes le debo {fmt(Math.round(cents))} a {name}</li>
+            <li key={`owe-${name}`} className="text-[#ffb340]">{t("Este mes le debo")} {fmt(Math.round(cents))}  {t("a")} {name}</li>
           ))}
         </ul>
       )}
       <div className="mt-4 grid gap-2 min-[480px]:grid-cols-2">
         <button type="button" onClick={() => void copyText()}
           className="spring rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-white shadow-lg shadow-[#0a84ff]/35"
-          aria-label="Copiar el resumen como texto para enviarlo">
-          Copiar texto para enviar
-        </button>
+          aria-label={t("Copiar el resumen como texto para enviarlo")}>
+          {t("Copiar texto para enviar")} </button>
         <button type="button"
           onClick={() => onFlash(downloadSummaryImage(rows, balance, today, fmt)
-            ? "Imagen descargada: envíasela a Rocío por WhatsApp"
-            : "No se pudo crear la imagen en este dispositivo")}
+            ? t("Imagen descargada: envíasela a Rocío por WhatsApp")
+            : t("No se pudo crear la imagen en este dispositivo"))}
           className="spring rounded-2xl bg-white/14 py-3.5 font-bold"
-          aria-label="Descargar el resumen como imagen para enviarla">
-          Descargar como imagen
-        </button>
+          aria-label={t("Descargar el resumen como imagen para enviarla")}>
+          {t("Descargar como imagen")} </button>
       </div>
       <button type="button" onClick={() => setShowText((v) => !v)} aria-expanded={showText}
         className="spring mt-2 w-full py-1.5 text-sm font-semibold text-white/65">
-        {showText ? "Ocultar el texto" : "Ver el texto que se copia"}
+        {showText ? t("Ocultar el texto") : t("Ver el texto que se copia")}
       </button>
       {showText && (
         <pre className="anim-rise mt-1 whitespace-pre-wrap rounded-2xl bg-white/8 p-4 text-sm leading-relaxed text-white/85">{text}</pre>

@@ -1,5 +1,6 @@
 // Catálogo: colores, categorías, etiquetas y servicios frecuentes.
 import type { Cycle, Status, Preset, Channel } from "./types";
+import { t } from "./i18n";
 
 export const COLORS = [
   "#e50914", "#1db954", "#0a84ff", "#bf5af2", "#ff9f0a",
@@ -15,18 +16,26 @@ export const CATEGORY_COLORS: Record<string, string> = {
   Software: "#0a84ff", Salud: "#30d158", Hogar: "#ff9f0a", Finanzas: "#ffd60a",
   Transporte: "#ff375f", Educación: "#bf5af2", Telefonía: "#64d2ff", Otros: "#8e8e9a",
 };
-export const CYCLE_LABEL: Record<Cycle, string> = {
+// Las etiquetas se traducen al leerlas (Proxy), no al cargar el
+// módulo: así cambian en el acto al elegir otro idioma sin recargar.
+// Las claves y los valores guardados (categorías, nombres) no se tocan.
+const translated = <K extends string>(base: Record<K, string>): Record<K, string> =>
+  new Proxy(base, {
+    get: (obj, prop) =>
+      typeof prop === "string" && prop in obj ? t(obj[prop as K]) : Reflect.get(obj, prop),
+  });
+export const CYCLE_LABEL: Record<Cycle, string> = translated({
   weekly: "Semanal", monthly: "Mensual", bimonthly: "Cada 2 meses", fourweekly: "Cada 4 semanas",
   quarterly: "Trimestral", semiannual: "Semestral", yearly: "Anual",
-};
-export const CYCLE_SHORT: Record<Cycle, string> = {
+});
+export const CYCLE_SHORT: Record<Cycle, string> = translated({
   weekly: "cada semana", monthly: "cada mes", bimonthly: "cada 2 meses", fourweekly: "cada 4 semanas",
   quarterly: "cada 3 meses", semiannual: "cada 6 meses", yearly: "cada año",
-};
-export const CHANNEL_LABEL: Record<Channel, string> = {
+});
+export const CHANNEL_LABEL: Record<Channel, string> = translated({
   apple: "Apple (App Store)", google: "Google Play", paypal: "PayPal", web: "Web del servicio", other: "Otro",
-};
-export const CANCEL_STEPS: Record<Channel, string[]> = {
+});
+const CANCEL_STEPS_ES: Record<Channel, string[]> = {
   apple: [
     "En el iPhone o iPad, abre Ajustes y toca tu nombre arriba del todo.",
     "Entra en «Suscripciones» y elige este servicio.",
@@ -53,8 +62,20 @@ export const CANCEL_STEPS: Record<Channel, string[]> = {
     "Guarda la confirmación de cancelación como adjunto en esta ficha.",
   ],
 };
-export const STATUS_LABEL: Record<Status, string> = { active: "Activa", paused: "Pausada", cancelled: "Cancelada" };
-export const WEEKDAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+export const CANCEL_STEPS: Record<Channel, string[]> = new Proxy(CANCEL_STEPS_ES, {
+  get: (obj, prop) =>
+    typeof prop === "string" && prop in obj
+      ? obj[prop as Channel].map((step) => t(step))
+      : Reflect.get(obj, prop),
+});
+export const STATUS_LABEL: Record<Status, string> = translated({ active: "Activa", paused: "Pausada", cancelled: "Cancelada" });
+const WEEKDAYS_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+export const WEEKDAYS: string[] = new Proxy(WEEKDAYS_ES, {
+  get: (obj, prop) => {
+    const v = Reflect.get(obj, prop);
+    return typeof v === "string" && /^\d+$/.test(String(prop)) ? t(v) : v;
+  },
+});
 
 export const PRESETS: Preset[] = [
   { name: "Netflix", logo: "netflix", color: "#e50914", category: "Streaming", priceCents: 1399 },

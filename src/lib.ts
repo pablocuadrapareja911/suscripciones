@@ -20,6 +20,7 @@ import {
   type Rates,
 } from "./engine";
 import { WEEKDAYS } from "./catalog";
+import { getLang, getLocale, t } from "./i18n";
 import type { Currency, Occurrence, Payload, Sub } from "./types";
 
 // Atributos de los campos de texto (antes los generaba el SDK de Muse
@@ -41,7 +42,7 @@ export const FIELDS = {
 } as const;
 
 export const fmtFor = (currency: Currency) => {
-  const nf = new Intl.NumberFormat("es-ES", { style: "currency", currency });
+  const nf = new Intl.NumberFormat(getLocale(), { style: "currency", currency });
   return (cents: number) => nf.format(cents / 100);
 };
 
@@ -91,30 +92,45 @@ export const billingDayLabel = (sub: Sub) =>
   sub.cycle === "weekly"
     ? WEEKDAYS[(sub.billingWeekday ?? 1) - 1] ?? ""
     : sub.cycle === "fourweekly"
-      ? "cada 28 días"
+      ? t("cada 28 días")
       : sub.billingDay >= 32
-        ? "último día del mes"
-        : `día ${sub.billingDay}`;
+        ? t("último día del mes")
+        : t("día {0}", sub.billingDay);
 
 export function relativeDay(date: Date, today: Date): string {
   const diff = diffDays(date, today);
-  if (diff < 0) return diff === -1 ? "ayer" : `hace ${-diff} días`;
-  if (diff === 0) return "hoy";
-  if (diff === 1) return "mañana";
-  if (diff < 30) return `en ${diff} días`;
-  return date.toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+  if (diff < 0) return diff === -1 ? t("ayer") : t("hace {0} días", -diff);
+  if (diff === 0) return t("hoy");
+  if (diff === 1) return t("mañana");
+  if (diff < 30) return t("en {0} días", diff);
+  return date.toLocaleDateString(getLocale(), { day: "numeric", month: "short" });
 }
-export const longDate = (d: Date) => d.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-export const shortDate = (d: Date) => d.toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
+export const longDate = (d: Date) => d.toLocaleDateString(getLocale(), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+export const shortDate = (d: Date) => d.toLocaleDateString(getLocale(), { day: "numeric", month: "short", year: "numeric" });
 export const monthName = (y: number, m: number) => {
-  const s = new Date(y, m, 1).toLocaleDateString("es-ES", { month: "long", year: "numeric" });
+  const s = new Date(y, m, 1).toLocaleDateString(getLocale(), { month: "long", year: "numeric" });
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
 export const parseAmount = (value: string): number => {
-  const clean = value.replace(/\s/g, "").replace(/[€$£]/g, "");
-  const normalized = clean.includes(",") ? clean.replace(/\./g, "").replace(",", ".") : clean;
+  // Vale en los tres idiomas: «12,99» y «1.299,99» (es/no) y
+  // «12.99» y «1,299.99» (en). Si hay coma y punto, el último es
+  // el separador decimal y el otro es de miles.
+  const clean = value.replace(/[\s  ]/g, "").replace(/[€$£]/g, "");
+  let normalized = clean;
+  if (clean.includes(",") && clean.includes(".")) {
+    normalized = clean.lastIndexOf(",") > clean.lastIndexOf(".")
+      ? clean.replace(/\./g, "").replace(",", ".")
+      : clean.replace(/,/g, "");
+  } else if (clean.includes(",")) {
+    normalized = clean.replace(",", ".");
+  }
   return Math.round(parseFloat(normalized) * 100);
 };
+/** Número para un campo de texto, con el decimal del idioma (12,99 / 12.99). */
+export const decimalInput = (value: number, digits = 2): string =>
+  value.toFixed(digits).replace(".", getLang() === "en" ? "." : ",");
+/** Importe en céntimos para un campo de texto, según el idioma. */
+export const amountInput = (cents: number): string => decimalInput(cents / 100, 2);
 export const payloadFromSub = (sub: Sub): Payload => ({
   name: sub.name, amountCents: sub.amountCents, billingDay: sub.billingDay,
   billingMonth: sub.billingMonth, billingWeekday: sub.billingWeekday, cycle: sub.cycle,

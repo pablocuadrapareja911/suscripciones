@@ -3,6 +3,7 @@ import { convertCents } from "./engine";
 import type { Sub, AlertItem } from "./types";
 import { CYCLE_SHORT } from "./catalog";
 import { getRates, getPriceChanges, getChargeRecords, startOfDay, diffDays, parseDateKey, dateKey, personalAmount, nextCharge, relativeDay, shortDate } from "./lib";
+import { t } from "./i18n";
 
 export const icsStamp = (d: Date) =>
   `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
@@ -15,7 +16,7 @@ export function icsEvent(sub: Sub, today: Date, reminderDaysOverride?: number): 
   const nextDay = new Date(target.getFullYear(), target.getMonth(), target.getDate() + 1);
   const reminder = reminderDaysOverride ?? sub.reminderDays;
   const alarmDays = isTrial ? Math.max(1, reminder) : Math.max(0, reminder);
-  const title = isTrial ? `Termina la prueba gratuita de ${sub.name}` : `Se cobra ${sub.name}`;
+  const title = isTrial ? t("Termina la prueba gratuita de {0}", sub.name) : t("Se cobra {0}", sub.name);
   const rrule = isTrial ? null : {
     weekly: "RRULE:FREQ=WEEKLY",
     monthly: "RRULE:FREQ=MONTHLY",
@@ -31,7 +32,7 @@ export function icsEvent(sub: Sub, today: Date, reminderDaysOverride?: number): 
     `DTEND;VALUE=DATE:${icsStamp(nextDay)}`,
     ...(rrule ? [rrule] : []),
     `SUMMARY:${icsEscape(title)}`,
-    `DESCRIPTION:${icsEscape(isTrial ? "Cancélala antes si no quieres que te cobren." : "Cobro de suscripción registrado en SubCalendar. Se repite solo; si cambias el día o el importe, vuelve a exportarlo.")}`,
+    `DESCRIPTION:${icsEscape(isTrial ? t("Cancélala antes si no quieres que te cobren.") : t("Cobro de suscripción registrado en SubCalendar. Se repite solo; si cambias el día o el importe, vuelve a exportarlo."))}`,
     "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsEscape(title)}`,
     alarmDays === 0 ? "TRIGGER:-PT9H" : `TRIGGER:-P${alarmDays}D`,
     "END:VALARM", "END:VEVENT",
@@ -87,8 +88,8 @@ export function buildAlerts(subs: Sub[], today: Date, fmt: (n: number) => string
       if (until && until >= startOfDay(today)) {
         alerts.push({
           id: `valid-${sub.id}`, sub, date: until, tone: "green",
-          title: `${sub.name} sigue disponible hasta el ${shortDate(until)}`,
-          detail: "Está cancelada: no se renovará, pero conservas el acceso ya pagado.",
+          title: t("{0} sigue disponible hasta el {1}", sub.name, shortDate(until)),
+          detail: t("Está cancelada: no se renovará, pero conservas el acceso ya pagado."),
         });
       }
       continue;
@@ -100,8 +101,8 @@ export function buildAlerts(subs: Sub[], today: Date, fmt: (n: number) => string
         if (d >= 0 && d <= 14) {
           alerts.push({
             id: `pause-${sub.id}`, sub, date: until, tone: d <= 3 ? "amber" : "blue",
-            title: `${sub.name} vuelve de la pausa ${relativeDay(until, today)}`,
-            detail: `A partir de ahí se cobrará otra vez: ${fmt(personalAmount(sub))} ${CYCLE_SHORT[sub.cycle]}.`,
+            title: t("{0} vuelve de la pausa {1}", sub.name, relativeDay(until, today)),
+            detail: t("A partir de ahí se cobrará otra vez: {0} {1}.", fmt(personalAmount(sub)), CYCLE_SHORT[sub.cycle]),
           });
         }
       }
@@ -120,9 +121,9 @@ export function buildAlerts(subs: Sub[], today: Date, fmt: (n: number) => string
           id: `price-${change.subscriptionId}-${change.effectiveDate}`, sub, date: eff,
           tone: change.newCents > change.oldCents ? "amber" : "green",
           title: change.newCents > change.oldCents
-            ? `${sub.name} sube de precio ${relativeDay(eff, today)}`
-            : `${sub.name} baja de precio ${relativeDay(eff, today)}`,
-          detail: `De ${fmt(convertCents(change.oldCents, sub.currency, getRates()))} a ${fmt(convertCents(change.newCents, sub.currency, getRates()))} ${CYCLE_SHORT[sub.cycle]} (${diff > 0 ? "+" : ""}${fmt(diff)} por cobro).`,
+            ? t("{0} sube de precio {1}", sub.name, relativeDay(eff, today))
+            : t("{0} baja de precio {1}", sub.name, relativeDay(eff, today)),
+          detail: t("De {0} a {1} {2} ({3}{4} por cobro).", fmt(convertCents(change.oldCents, sub.currency, getRates())), fmt(convertCents(change.newCents, sub.currency, getRates())), CYCLE_SHORT[sub.cycle], diff > 0 ? "+" : "", fmt(diff)),
         });
       }
     }
@@ -133,8 +134,8 @@ export function buildAlerts(subs: Sub[], today: Date, fmt: (n: number) => string
       if (d >= 0 && d <= 30) {
         alerts.push({
           id: `commit-${sub.id}`, sub, date: commitment, tone: "green",
-          title: `La permanencia de ${sub.name} termina ${relativeDay(commitment, today)}`,
-          detail: "Desde ese día puedes cancelarla sin penalización.",
+          title: t("La permanencia de {0} termina {1}", sub.name, relativeDay(commitment, today)),
+          detail: t("Desde ese día puedes cancelarla sin penalización."),
         });
       }
     }
@@ -147,8 +148,8 @@ export function buildAlerts(subs: Sub[], today: Date, fmt: (n: number) => string
       if (d >= 0 && d <= 30) {
         alerts.push({
           id: `failed-${sub.id}-${record.chargeDate}`, sub, date: when, tone: "red",
-          title: `El cobro de ${sub.name} falló ${relativeDay(when, today)}`,
-          detail: "Revisa el método de pago: el servicio podría cortarte el acceso o reintentarlo.",
+          title: t("El cobro de {0} falló {1}", sub.name, relativeDay(when, today)),
+          detail: t("Revisa el método de pago: el servicio podría cortarte el acceso o reintentarlo."),
         });
       }
     }
@@ -158,8 +159,8 @@ export function buildAlerts(subs: Sub[], today: Date, fmt: (n: number) => string
       if (d >= 0 && d <= 14) {
         alerts.push({
           id: `trial-${sub.id}`, sub, date: trial, tone: d <= 3 ? "red" : "amber",
-          title: `La prueba de ${sub.name} termina ${relativeDay(trial, today)}`,
-          detail: `Después se cobrarán ${fmt(personalAmount(sub))} ${CYCLE_SHORT[sub.cycle]} si no la cancelas.`,
+          title: t("La prueba de {0} termina {1}", sub.name, relativeDay(trial, today)),
+          detail: t("Después se cobrarán {0} {1} si no la cancelas.", fmt(personalAmount(sub)), CYCLE_SHORT[sub.cycle]),
         });
       }
     }
@@ -172,14 +173,14 @@ export function buildAlerts(subs: Sub[], today: Date, fmt: (n: number) => string
         // sobre el aviso normal de cobro para no duplicar.
         alerts.push({
           id: `big-${sub.id}-${dateKey(next)}`, sub, date: next, tone: d <= 3 ? "red" : "amber",
-          title: `Cobro grande ${relativeDay(next, today)}: ${sub.name}`,
-          detail: `${fmt(amount)} el ${shortDate(next)}${sub.splitCount > 1 ? " (tu parte)" : ""}. Si no lo quieres, cancélalo antes de ese día.`,
+          title: t("Cobro grande {0}: {1}", relativeDay(next, today), sub.name),
+          detail: t("{0} el {1}{2}. Si no lo quieres, cancélalo antes de ese día.", fmt(amount), shortDate(next), sub.splitCount > 1 ? t(" (tu parte)") : ""),
         });
       } else if (d <= Math.max(0, sub.reminderDays)) {
         alerts.push({
           id: `charge-${sub.id}-${dateKey(next)}`, sub, date: next, tone: d === 0 ? "red" : "blue",
-          title: `${sub.name} se cobra ${relativeDay(next, today)}`,
-          detail: `${fmt(amount)}${sub.paymentMethod ? ` · ${sub.paymentMethod}` : ""}${sub.splitCount > 1 ? ` · tu parte de ${fmt(sub.amountCents)}` : ""}`,
+          title: t("{0} se cobra {1}", sub.name, relativeDay(next, today)),
+          detail: `${fmt(amount)}${sub.paymentMethod ? ` · ${sub.paymentMethod}` : ""}${sub.splitCount > 1 ? t(" · tu parte de {0}", fmt(sub.amountCents)) : ""}`,
         });
       }
     }
@@ -189,8 +190,8 @@ export function buildAlerts(subs: Sub[], today: Date, fmt: (n: number) => string
       if (d >= 0 && d <= 30) {
         alerts.push({
           id: `end-${sub.id}`, sub, date: end, tone: "green",
-          title: `${sub.name} termina ${relativeDay(end, today)}`,
-          detail: `Último día registrado: ${shortDate(end)}.`,
+          title: t("{0} termina {1}", sub.name, relativeDay(end, today)),
+          detail: t("Último día registrado: {0}.", shortDate(end)),
         });
       }
     }

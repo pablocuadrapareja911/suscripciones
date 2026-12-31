@@ -1,12 +1,13 @@
 // Arranque del cliente independiente (app Android y web, la misma
 // www/). Sin sesión se ve la pantalla de acceso; con sesión, la app.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AuthLoading, AuthProvider, AuthScreen, SessionUnreachable, useAuth } from "./auth";
 import { OtaBanner } from "./ota-native";
 import "./theme.css";
+import { getLang, onLangChange, t } from "./i18n";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -22,6 +23,11 @@ const queryClient = new QueryClient({
 
 function Gate() {
   const { status } = useAuth();
+  // Al cambiar de idioma se repinta todo el árbol (sin remontar:
+  // el estado de pantallas y formularios se conserva) y cada t()
+  // lee ya el idioma nuevo.
+  const [, setLangTick] = useState(getLang());
+  useEffect(() => onLangChange(() => setLangTick(getLang())), []);
   if (status === "loading") return <AuthLoading />;
   if (status === "unreachable") return <SessionUnreachable />;
   if (status === "out") return <AuthScreen />;
@@ -30,7 +36,7 @@ function Gate() {
 
 const rootEl = document.querySelector<HTMLElement>("[data-app-root]");
 if (!rootEl) {
-  throw new Error("Falta el elemento raíz de la app");
+  throw new Error(t("Falta el elemento raíz de la app"));
 }
 
 createRoot(rootEl).render(

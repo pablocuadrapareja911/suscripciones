@@ -30,6 +30,7 @@ import {
   SWIPE_ACTIONS_WIDTH, SWIPE_LOCK_PX, clampSwipeOffset, isHorizontalSwipe,
   swipeStaysOpen,
 } from "../swipe";
+import { t } from "../i18n";
 
 export type SwipeConfirm = "cancel" | "delete" | null;
 
@@ -152,7 +153,7 @@ export function SwipeableSubCard({ sub, today, fmt, idx, open, confirm, busy, on
     }
   };
 
-  const pauseLabel = sub.status === "active" ? "Pausar" : "Reanudar";
+  const pauseLabel = sub.status === "active" ? t("Pausar") : t("Reanudar");
   const actionCls = "flex flex-1 flex-col items-center justify-center gap-1 px-1 text-xs font-bold text-white disabled:opacity-60";
 
   return (
@@ -175,13 +176,13 @@ export function SwipeableSubCard({ sub, today, fmt, idx, open, confirm, busy, on
           }}
         >
           <button type="button" ref={detailBtnRef} onClick={onOpenDetail} className="spring flex min-w-0 flex-1 items-center gap-3.5 text-left"
-            aria-label={`Ver ficha de ${sub.name}, ${billingSubtitle(sub)}, ${fmt(personalAmount(sub))} ${amountSubLabel(sub, monthlyEquivalent(sub), fmt)}${sub.status !== "active" ? `, ${STATUS_LABEL[sub.status].toLowerCase()}` : ""}`}>
+            aria-label={t("Ver ficha de {0}, {1}, {2} {3}{4}", sub.name, billingSubtitle(sub), fmt(personalAmount(sub)), amountSubLabel(sub, monthlyEquivalent(sub), fmt), sub.status !== "active" ? `, ${STATUS_LABEL[sub.status].toLowerCase()}` : "")}>
             <SubIcon sub={sub} size={46} dimmed={sub.status !== "active"} delay={idx * 40} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[17px] font-bold leading-snug text-[#1b1b2f]">{sub.name}</span>
               <span className="block truncate text-sm leading-snug text-[#7a7a8c]">
                 {billingSubtitle(sub)}
-                {sub.splitCount > 1 ? " · tu parte" : ""}
+                {sub.splitCount > 1 ? t(" · tu parte") : ""}
                 {sub.status !== "active" ? (
                   <> · <span className={`font-bold ${sub.status === "paused" ? "text-[#b25e00]" : "text-[#d61c4e]"}`}>{STATUS_LABEL[sub.status]}</span></>
                 ) : null}
@@ -197,7 +198,7 @@ export function SwipeableSubCard({ sub, today, fmt, idx, open, confirm, busy, on
         {/* Acciones reveladas: botones de verdad, también con teclado
             (al recibir el foco, la tarjeta se abre sola). */}
         <div className="absolute inset-y-0 right-0 flex" style={{ width: SWIPE_ACTIONS_WIDTH }}
-          role="group" aria-label={`Acciones de ${sub.name}`}>
+          role="group" aria-label={t("Acciones de {0}", sub.name)}>
           <button type="button" disabled={busy}
             onFocus={() => { if (!open) onOpenChange(true); }}
             onClick={(e) => {
@@ -214,82 +215,70 @@ export function SwipeableSubCard({ sub, today, fmt, idx, open, confirm, busy, on
             <button type="button" disabled={busy}
               onFocus={() => { if (!open) onOpenChange(true); }}
               onClick={() => onConfirmChange("cancel")}
-              aria-label={`Cancelar ${sub.name}`}
+              aria-label={t("Cancelar {0}", sub.name)}
               className={`${actionCls} bg-[#5e5ce6]`}>
               <Icon path="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM5.6 5.6l12.8 12.8" size={20} />
-              Cancelar
-            </button>
+              {t("Cancelar")} </button>
           ) : (
             <button type="button" disabled
-              aria-label={`${sub.name} ya está cancelada`}
+              aria-label={t("{0} ya está cancelada", sub.name)}
               className={`${actionCls} bg-[#5e5ce6]`}>
               <Icon path="M5 12.5l4.5 4.5L19 7.5" size={20} />
-              Cancelada
-            </button>
+              {t("Cancelada")} </button>
           )}
           <button type="button" disabled={busy}
             onFocus={() => { if (!open) onOpenChange(true); }}
             onClick={() => onConfirmChange("delete")}
-            aria-label={`Borrar ${sub.name}`}
+            aria-label={t("Borrar {0}", sub.name)}
             className={`${actionCls} bg-[#ff375f]`}>
             <Icon path="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6" size={20} />
-            Borrar
-          </button>
+            {t("Borrar")} </button>
         </div>
       </div>
 
       {confirm === "cancel" && sub.status !== "cancelled" && (
-        <div className="anim-rise mx-3 mb-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="group" aria-label={`Cancelar ${sub.name}`}>
-          <h3 className="font-extrabold">¿Cómo la cancelas?</h3>
+        <div className="anim-rise mx-3 mb-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="group" aria-label={t("Cancelar {0}", sub.name)}>
+          <h3 className="font-extrabold">{t("¿Cómo la cancelas?")}</h3>
           <p role="alert" className="mt-2 rounded-2xl bg-[#ff375f]/14 px-4 py-3 text-sm font-semibold leading-relaxed">
-            Ojo: esto <strong>solo se apunta en esta app</strong>. Para que dejen de cobrarte tienes que
-            cancelarla en {sub.name} ({CHANNEL_LABEL[sub.billingChannel]}). Abre su ficha y toca «Cómo cancelar esto» para ver los pasos.
-          </p>
+            {t("Ojo: esto")} <strong>{t("solo se apunta en esta app")}</strong>{t(". Para que dejen de cobrarte tienes que cancelarla en")} {sub.name} ({CHANNEL_LABEL[sub.billingChannel]}{t("). Abre su ficha y toca «Cómo cancelar esto» para ver los pasos.")} </p>
           {sub.commitmentEnd && (parseDateKey(sub.commitmentEnd) ?? today) > startOfDay(today) && (
             <p className="mt-2 rounded-2xl bg-[#ff9f0a]/16 px-4 py-3 text-sm font-semibold">
-              Tienes permanencia hasta el {shortDate(parseDateKey(sub.commitmentEnd) ?? today)}: cancelar antes puede tener penalización.
-            </p>
+              {t("Tienes permanencia hasta el")} {shortDate(parseDateKey(sub.commitmentEnd) ?? today)}{t(": cancelar antes puede tener penalización.")} </p>
           )}
-          <p className="mt-2 text-sm text-[var(--dim)]">Si ya pagaste un periodo, conserva el acceso hasta esa fecha y la app te lo recordará. Podrás deshacerlo.</p>
-          <label htmlFor={`paid-until-${sub.id}`} className="mb-1.5 mt-3 block text-sm font-semibold text-[var(--dim)]">Tengo pagado hasta</label>
+          <p className="mt-2 text-sm text-[var(--dim)]">{t("Si ya pagaste un periodo, conserva el acceso hasta esa fecha y la app te lo recordará. Podrás deshacerlo.")}</p>
+          <label htmlFor={`paid-until-${sub.id}`} className="mb-1.5 mt-3 block text-sm font-semibold text-[var(--dim)]">{t("Tengo pagado hasta")}</label>
           <input id={`paid-until-${sub.id}`} type="date" value={paidUntil} min={dateKey(today)} onChange={(e) => setPaidUntil(e.target.value)}
             className="w-full rounded-2xl bg-[var(--surface)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
           <div className="mt-3 grid gap-2">
             <button type="button" disabled={busy || !paidUntil}
               onClick={() => { onCancelUntil(paidUntil); onConfirmChange(null); }}
               className="spring rounded-2xl bg-[#ff375f] py-3 font-bold text-white disabled:opacity-40">
-              Cancelar conservando el acceso hasta esa fecha
-            </button>
+              {t("Cancelar conservando el acceso hasta esa fecha")} </button>
             <button type="button" disabled={busy}
               onClick={() => { onStatus("cancelled"); onConfirmChange(null); }}
               className="spring rounded-2xl bg-[var(--surface)] py-3 font-bold disabled:opacity-40">
-              Cancelar ya, sin acceso
-            </button>
+              {t("Cancelar ya, sin acceso")} </button>
             <button type="button" autoFocus onClick={() => { onConfirmChange(null); detailBtnRef.current?.focus(); }}
               className="spring py-1 text-sm font-semibold text-[var(--dim)]">
-              Mejor no cancelarla
-            </button>
+              {t("Mejor no cancelarla")} </button>
           </div>
         </div>
       )}
 
       {confirm === "delete" && (
-        <div className="anim-rise mx-3 mb-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="group" aria-label={`Borrar ${sub.name}`}>
-          <h3 className="font-extrabold">¿Borrar {sub.name}?</h3>
+        <div className="anim-rise mx-3 mb-3 rounded-[22px] bg-[#ff375f]/10 p-4" role="group" aria-label={t("Borrar {0}", sub.name)}>
+          <h3 className="font-extrabold">{t("¿Borrar")} {sub.name}?</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
-            Se va a la papelera, donde se guarda 30 días por si te arrepientes, y al borrarla podrás deshacerlo.
-          </p>
+            {t("Se va a la papelera, donde se guarda 30 días por si te arrepientes, y al borrarla podrás deshacerlo.")} </p>
           <div className="mt-3 flex gap-2">
             <button type="button" disabled={busy}
               onClick={() => { onDelete(); onConfirmChange(null); }}
               className="spring flex-1 rounded-2xl bg-[#ff375f] py-3.5 font-bold text-white disabled:opacity-50">
-              Sí, borrarla (podrás deshacer)
-            </button>
+              {t("Sí, borrarla (podrás deshacer)")} </button>
             <button type="button" autoFocus
               onClick={() => { onConfirmChange(null); detailBtnRef.current?.focus(); }}
               className="spring flex-1 rounded-2xl bg-[var(--surface)] py-3.5 font-bold">
-              Cancelar
-            </button>
+              {t("Cancelar")} </button>
           </div>
         </div>
       )}

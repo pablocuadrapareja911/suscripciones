@@ -2,6 +2,7 @@
 import type { Sub, Cycle, Status, Currency, Channel, Payload } from "./types";
 import { CYCLE_LABEL, CHANNEL_LABEL, STATUS_LABEL } from "./catalog";
 import { diffDays, dateKey, parseAmount } from "./lib";
+import { categoryLabel, getLang, t } from "./i18n";
 
 export const CSV_HEADERS = ["Nombre", "Importe", "Día", "Mes", "Día semana", "Periodicidad", "Categoría", "Método de pago", "Estado", "Color", "Nota", "Web", "Personas", "Aviso días", "Inicio", "Fin", "Fin prueba", "Quién paga", "Mi parte", "Moneda", "Variable", "Pausa hasta", "Permanencia hasta", "Canal", "Compartida con", "Precio anual", "Enlace cancelación", "Sin cobros desde", "Sin cobros hasta", "Logo", "Último uso"];
 export const csvCell = (value: string | number) => {
@@ -20,17 +21,21 @@ export function downloadCsv(filename: string, rows: (string | number)[][]) {
   a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export const centsToCsv = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
+/** Cabeceras en el idioma elegido (la importación es por posición y
+ * acepta las de los tres idiomas, ver parseImportCsv). */
+export const csvHeaders = (): string[] => CSV_HEADERS.map((h) => t(h));
+export const centsToCsv = (cents: number) =>
+  (cents / 100).toFixed(2).replace(".", getLang() === "en" ? "." : ",");
 export function subsToCsv(subs: Sub[]): string {
   return serializeCsv([
-    CSV_HEADERS,
+    csvHeaders(),
     ...subs.map((s) => [
       s.name, centsToCsv(s.amountCents), s.billingDay,
-      s.billingMonth ?? "", s.billingWeekday ?? "", CYCLE_LABEL[s.cycle], s.category,
+      s.billingMonth ?? "", s.billingWeekday ?? "", CYCLE_LABEL[s.cycle], categoryLabel(s.category),
       s.paymentMethod, STATUS_LABEL[s.status], s.color, s.notes, s.website,
       s.splitCount, s.reminderDays, s.startDate ?? "", s.endDate ?? "", s.trialEndsOn ?? "", s.payerName,
       s.myShareCents !== null ? centsToCsv(s.myShareCents) : "",
-      s.currency, s.variableAmount ? "Sí" : "No", s.pauseUntil ?? "", s.commitmentEnd ?? "",
+      s.currency, s.variableAmount ? t("Sí") : t("No"), s.pauseUntil ?? "", s.commitmentEnd ?? "",
       CHANNEL_LABEL[s.billingChannel], s.sharedWith,
       s.annualPriceCents !== null ? centsToCsv(s.annualPriceCents) : "",
       s.cancelUrl, s.inactiveFrom ?? "", s.inactiveUntil ?? "",
@@ -43,7 +48,7 @@ export function exportSubs(subs: Sub[]) {
   const url = URL.createObjectURL(new Blob([subsToCsv(subs)], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = "suscripciones.csv";
+  a.download = t("suscripciones.csv");
   a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -92,20 +97,38 @@ export function parseImportCsv(text: string): { rows: Payload[]; errors: number 
     "cada 4 semanas": "fourweekly", fourweekly: "fourweekly",
     trimestral: "quarterly", quarterly: "quarterly", semestral: "semiannual",
     semiannual: "semiannual", anual: "yearly", yearly: "yearly",
+    // Inglés y noruego (lo que exporta la app en esos idiomas)
+    "every 2 months": "bimonthly", "every 4 weeks": "fourweekly",
+    "hver uke": "weekly", ukentlig: "weekly", "hver måned": "monthly",
+    månedlig: "monthly", "hver 2. måned": "bimonthly",
+    "hver 4. uke": "fourweekly", kvartalsvis: "quarterly",
+    halvårlig: "semiannual", årlig: "yearly",
   };
   const channelMap: Record<string, Channel> = {
     apple: "apple", "apple (app store)": "apple", "google play": "google", google: "google",
     paypal: "paypal", web: "web", "web del servicio": "web", otro: "other", other: "other",
+    "service website": "web", "nettstedet til tjenesten": "web", annet: "other",
+    website: "web", nettsted: "web",
   };
   const statusMap: Record<string, Status> = {
     activa: "active", activo: "active", active: "active", pausada: "paused",
     pausado: "paused", paused: "paused", cancelada: "cancelled", cancelado: "cancelled", cancelled: "cancelled",
+    aktiv: "active", pauset: "paused", kansellert: "cancelled",
+  };
+  // Categorías exportadas en inglés/noruego vuelven a su nombre guardado.
+  const categoryMap: Record<string, string> = {
+    streaming: "Streaming", "strømming": "Streaming", music: "Música", musikk: "Música",
+    games: "Juegos", spill: "Juegos", cloud: "Nube", sky: "Nube", software: "Software",
+    programvare: "Software", health: "Salud", helse: "Salud", home: "Hogar", hjem: "Hogar",
+    finance: "Finanzas", "økonomi": "Finanzas", transport: "Transporte",
+    education: "Educación", utdanning: "Educación", phone: "Telefonía", telefoni: "Telefonía",
+    other: "Otros", annet: "Otros",
   };
   const rows: Payload[] = [];
   let errors = 0;
   for (const c of lines) {
     const name = c[0] ?? "";
-    if (!name || /^(nombre|name)$/i.test(name)) continue;
+    if (!name || /^(nombre|name|navn)$/i.test(name)) continue;
     const amountCents = parseAmount(c[1] ?? "");
     const billingDay = Number(c[2]);
     if (Number.isNaN(amountCents) || amountCents < 0 || !Number.isInteger(billingDay) || billingDay < 1 || billingDay > 32) {
@@ -123,7 +146,7 @@ export function parseImportCsv(text: string): { rows: Payload[]; errors: number 
       name: name.slice(0, 60), amountCents, billingDay,
       billingMonth: Number.isInteger(month) && month >= 1 && month <= 12 ? month : null,
       billingWeekday: Number.isInteger(weekday) && weekday >= 1 && weekday <= 7 ? weekday : null,
-      cycle, category: (c[6] || "Otros").slice(0, 40), paymentMethod: (c[7] ?? "").slice(0, 60),
+      cycle, category: (categoryMap[(c[6] ?? "").toLowerCase()] ?? c[6] ?? "Otros").slice(0, 40) || "Otros", paymentMethod: (c[7] ?? "").slice(0, 60),
       status, active: status === "active",
       color: /^#[0-9a-fA-F]{6}$/.test(c[9] ?? "") ? (c[9] as string) : "#0a84ff",
       notes: (c[10] ?? "").slice(0, 300), website: (c[11] ?? "").slice(0, 300),
@@ -134,7 +157,7 @@ export function parseImportCsv(text: string): { rows: Payload[]; errors: number 
       myShareCents: c[18] && !Number.isNaN(parseAmount(c[18])) && parseAmount(c[18]) <= amountCents ? parseAmount(c[18]) : null,
       currency: (["EUR", "USD", "GBP"].includes((c[19] ?? "EUR").toUpperCase())
         ? (c[19] as string).toUpperCase() : "EUR") as Currency,
-      variableAmount: /^(sí|si|yes|true|1)$/i.test(c[20] ?? ""),
+      variableAmount: /^(sí|si|yes|ja|true|1)$/i.test(c[20] ?? ""),
       amountMinCents: null, amountMaxCents: null,
       pauseUntil: validDate(c[21]), commitmentEnd: validDate(c[22]),
       billingChannel: channelMap[(c[23] ?? "web").toLowerCase()] ?? "web",

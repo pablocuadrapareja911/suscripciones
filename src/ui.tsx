@@ -2,6 +2,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Currency } from "./types";
 import { fmtFor } from "./lib";
+import { LANGS, getLang, onLangChange, setLang, t } from "./i18n";
 import { resolveLogo, type LogoDef } from "./logos";
 
 export function AnimatedMoney({ cents, currency, className }: { cents: number; currency: Currency; className?: string }) {
@@ -106,6 +107,35 @@ export function SectionTitle({ children, action }: { children: ReactNode; action
     <div className="flex items-center justify-between gap-3 px-1">
       <h2 className="text-lg font-extrabold tracking-tight">{children}</h2>
       {action}
+    </div>
+  );
+}
+
+/** Selector de idioma: español, inglés o noruego. Se guarda en el
+ * dispositivo y repinta toda la app en el acto (ver i18n.ts). */
+export function LanguagePicker({ compact = false }: { compact?: boolean }) {
+  const [, setTick] = useState(0);
+  useEffect(() => onLangChange(() => setTick((n) => n + 1)), []);
+  const lang = getLang();
+  return (
+    <div>
+      {!compact && (
+        <>
+          <span className="mb-1.5 block text-sm font-bold">{t("Idioma")}</span>
+          <p className="mb-2 text-xs leading-relaxed text-[var(--dim)]">
+            {t("El idioma de la app en este dispositivo. Tus datos y tus cuentas no cambian.")}
+          </p>
+        </>
+      )}
+      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-[var(--surface-2)] p-1" role="group" aria-label={t("Idioma")}>
+        {LANGS.map((l) => (
+          <button key={l.code} type="button" aria-pressed={lang === l.code} lang={l.code === "no" ? "nb" : l.code}
+            onClick={() => setLang(l.code)}
+            className={`spring rounded-xl py-2.5 text-sm font-bold ${lang === l.code ? "bg-[var(--surface)] shadow" : "text-[var(--dim)]"}`}>
+            {l.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

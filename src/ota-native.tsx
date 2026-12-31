@@ -29,6 +29,7 @@ import {
   type OtaManifest,
   type OtaStorage,
 } from "./ota";
+import { onLangChange, t } from "./i18n";
 
 const storage: OtaStorage = {
   get: (key) => {
@@ -65,6 +66,8 @@ type OtaUiState =
 export function OtaBanner() {
   const [state, setState] = useState<OtaUiState>({ kind: "idle" });
   const [dismissed, setDismissed] = useState(false);
+  const [, setLangTick] = useState(0);
+  useEffect(() => onLangChange(() => setLangTick((n) => n + 1)), []);
   const started = useRef(false);
 
   useEffect(() => {
@@ -132,31 +135,25 @@ export function OtaBanner() {
       style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 92px)" }}
     >
       {state.kind === "updating" ? (
-        <p className="text-sm font-semibold">Actualizando la app…</p>
+        <p className="text-sm font-semibold">{t("Actualizando la app…")}</p>
       ) : (
         <>
           <p className="text-sm font-semibold">
-            Hay una versión nueva ({state.manifest.version}) que necesita
-            instalar la app otra vez.
-          </p>
+            {t("Hay una versión nueva (")}{state.manifest.version}{t(") que necesita instalar la app otra vez.")} </p>
           <p className="mt-1 text-[13px] leading-snug text-white/70">
-            Esta vez no se puede actualizar sola: toca el botón, descarga
-            la app y toca «Instalar». Tu sesión y tus datos se quedan.
-          </p>
+            {t("Esta vez no se puede actualizar sola: toca el botón, descarga la app y toca «Instalar». Tu sesión y tus datos se quedan.")} </p>
           <div className="mt-3 flex gap-2">
             <a
               href={state.manifest.apkUrl}
               className="flex-1 rounded-full bg-white px-4 py-2.5 text-center text-sm font-bold text-[#14141c]"
             >
-              Descargar e instalar
-            </a>
+              {t("Descargar e instalar")} </a>
             <button
               type="button"
               onClick={() => setDismissed(true)}
               className="rounded-full bg-white/15 px-4 py-2.5 text-sm font-semibold text-white"
             >
-              Ahora no
-            </button>
+              {t("Ahora no")} </button>
           </div>
         </>
       )}

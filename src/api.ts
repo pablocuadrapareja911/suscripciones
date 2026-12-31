@@ -15,6 +15,7 @@ import type {
   Settings, Status, Sub, TrashItem,
 } from "./types";
 import { STARTUP_CACHE_KEY } from "./startup-cache";
+import { getLang, t, translateServerMessage } from "./i18n";
 
 declare const __SERVER_URL__: string | undefined;
 declare const __APP_VERSION__: string | undefined;
@@ -265,12 +266,15 @@ export async function callAction<T>(
       if (!transient || attempt === delays.length) throw lastError;
     }
   }
-  throw lastError ?? new ApiError("No se ha podido completar.");
+  throw lastError ?? new ApiError(t("No se ha podido completar."));
 }
 
 async function callActionOnce<T>(action: string, args: Record<string, unknown>): Promise<T> {
   const token = getSessionToken();
   const payload: Record<string, unknown> = { ...args };
+  // El idioma elegido viaja al servidor para correos, calendario
+  // ICS y mensajes en el mismo idioma (un servidor viejo lo ignora).
+  if (payload.lang === undefined) payload.lang = getLang();
   if (token && payload.sessionToken === undefined) payload.sessionToken = token;
 
   let response: Response;
@@ -290,9 +294,9 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") {
-      throw new ApiError("El servidor está tardando mucho en responder (puede estar despertando). Espera un poco y vuelve a intentarlo.");
+      throw new ApiError(t("El servidor está tardando mucho en responder (puede estar despertando). Espera un poco y vuelve a intentarlo."));
     }
-    throw new ApiError("No se ha podido conectar con el servidor. Comprueba tu conexión y vuelve a intentarlo en un momento.");
+    throw new ApiError(t("No se ha podido conectar con el servidor. Comprueba tu conexión y vuelve a intentarlo en un momento."));
   } finally {
     window.clearTimeout(timer);
   }
@@ -309,26 +313,26 @@ async function callActionOnce<T>(action: string, args: Record<string, unknown>):
     if (isConfirmedSessionExpired(action, response.status, code, serverMsg, Boolean(token))) {
       setSessionToken(null);
       try { window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT)); } catch { /* nada */ }
-      throw new ApiError("Tu sesión ha caducado. Entra otra vez, por favor.", 401, "session_expired");
+      throw new ApiError(t("Tu sesión ha caducado. Entra otra vez, por favor."), 401, "session_expired");
     }
     if (response.status === 401 && serverMsg) {
-      throw new ApiError(serverMsg, 401, code || "invalid_credentials");
+      throw new ApiError(translateServerMessage(serverMsg), 401, code || "invalid_credentials");
     }
     if (response.status === 404 || code === "unknown_action" || code === "not_found") {
       throw new ApiError(
         serverMsg && !/unknown|not found/i.test(serverMsg)
-          ? serverMsg
-          : "Esta parte todavía no está lista en el servidor. Inténtalo más tarde; tus datos están a salvo.",
+          ? translateServerMessage(serverMsg)
+          : t("Esta parte todavía no está lista en el servidor. Inténtalo más tarde; tus datos están a salvo."),
         response.status, code || "unknown_action",
       );
     }
     if (isTransientStatus(response.status)) {
       throw new ApiError(
-        serverMsg ?? "El servidor está despertando o ha tenido un problema temporal. Tu sesión sigue guardada; vuelve a intentarlo en un momento.",
+        (serverMsg ? translateServerMessage(serverMsg) : null) ?? t("El servidor está despertando o ha tenido un problema temporal. Tu sesión sigue guardada; vuelve a intentarlo en un momento."),
         response.status, code,
       );
     }
-    throw new ApiError(serverMsg ?? "No se ha podido completar. Revisa los datos y vuelve a intentarlo.", response.status, code);
+    throw new ApiError(serverMsg ? translateServerMessage(serverMsg) : t("No se ha podido completar. Revisa los datos y vuelve a intentarlo."), response.status, code);
   }
 
   return unwrap(body) as T;

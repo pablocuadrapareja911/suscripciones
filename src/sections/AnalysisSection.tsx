@@ -3,12 +3,13 @@ import { convertCents } from "../engine";
 import { sumOccurrences } from "../engine";
 import type { Sub, Settings, Currency, PriceChange, AlertItem } from "../types";
 import { COLORS, CATEGORY_COLORS, CYCLE_SHORT } from "../catalog";
-import { FIELDS, annualDeltaVsStart, currentAmount, fmtFor, getRates, isPayerMe, originalAmount, startOfDay, daysInMonth, diffDays, parseDateKey, personalAmount, monthlyEquivalent, occurrencesBetween, relativeDay, shortDate, monthName, parseAmount } from "../lib";
+import { FIELDS, annualDeltaVsStart, currentAmount, fmtFor, getRates, isPayerMe, originalAmount, startOfDay, daysInMonth, diffDays, parseDateKey, personalAmount, monthlyEquivalent, occurrencesBetween, relativeDay, shortDate, monthName, parseAmount, amountInput, decimalInput } from "../lib";
 import { downloadAllIcs } from "../alerts";
 import { api } from "../api";
 import { useQueryClient } from "@tanstack/react-query";
 import { ShareSummary } from "./ShareSummary";
 import { SubIcon, SectionTitle } from "../ui";
+import { getLocale, t, categoryLabel } from "../i18n";
 
 export function Breakdown({ title, rows, fmt }: {
   title: string;
@@ -20,7 +21,7 @@ export function Breakdown({ title, rows, fmt }: {
     <section aria-label={title} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
       <h3 className="font-extrabold">{title}</h3>
       {rows.length === 0 ? (
-        <p className="mt-2 text-sm text-[var(--dim)]">Sin datos todavía.</p>
+        <p className="mt-2 text-sm text-[var(--dim)]">{t("Sin datos todavía.")}</p>
       ) : (
         <ul className="mt-4 space-y-3.5">
           {rows.map((row, idx) => {
@@ -30,8 +31,8 @@ export function Breakdown({ title, rows, fmt }: {
                 <div className="flex items-baseline justify-between gap-3 text-sm">
                   <span className="flex min-w-0 items-center gap-2 font-semibold">
                     <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: row.color }} />
-                    <span className="truncate">{row.label}</span>
-                    <span className="shrink-0 text-xs font-medium text-[var(--dim)]">{row.count} {row.count === 1 ? "servicio" : "servicios"}</span>
+                    <span className="truncate">{categoryLabel(row.label)}</span>
+                    <span className="shrink-0 text-xs font-medium text-[var(--dim)]">{row.count} {row.count === 1 ? t("servicio") : t("servicios")}</span>
                   </span>
                   <span className="shrink-0"><strong>{fmt(Math.round(row.cents))}</strong> <span className="text-[var(--dim)]">· {pct}%</span></span>
                 </div>
@@ -58,7 +59,7 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
 }) {
   const [selectedMonth, setSelectedMonth] = useState(0);
   const [budgetInput, setBudgetInput] = useState(
-    settings.budgetCents !== null ? (settings.budgetCents / 100).toFixed(2).replace(".", ",") : "",
+    settings.budgetCents !== null ? amountInput(settings.budgetCents) : "",
   );
   const [budgetError, setBudgetError] = useState("");
   const [pendingCurrency, setPendingCurrency] = useState<Currency | null>(null);
@@ -68,12 +69,12 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState("");
   const queryClient = useQueryClient();
-  const [usdRateInput, setUsdRateInput] = useState((settings.usdRateMilli / 1000).toFixed(3).replace(".", ","));
-  const [gbpRateInput, setGbpRateInput] = useState((settings.gbpRateMilli / 1000).toFixed(3).replace(".", ","));
+  const [usdRateInput, setUsdRateInput] = useState(decimalInput(settings.usdRateMilli / 1000, 3));
+  const [gbpRateInput, setGbpRateInput] = useState(decimalInput(settings.gbpRateMilli / 1000, 3));
   useEffect(() => { setPaydayInput(settings.paydayDay ? String(settings.paydayDay) : ""); }, [settings.paydayDay]);
   useEffect(() => { setEmailInput(settings.email); }, [settings.email]);
   useEffect(() => {
-    setBudgetInput(settings.budgetCents !== null ? (settings.budgetCents / 100).toFixed(2).replace(".", ",") : "");
+    setBudgetInput(settings.budgetCents !== null ? amountInput(settings.budgetCents) : "");
   }, [settings.budgetCents]);
 
   const monthlyEq = active.reduce((s, x) => s + monthlyEquivalent(x), 0);
@@ -84,7 +85,7 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
     const occ = occurrencesBetween(subs, base, end);
     return {
       y: base.getFullYear(), m: base.getMonth(),
-      label: base.toLocaleDateString("es-ES", { month: "short" }).replace(".", ""),
+      label: base.toLocaleDateString(getLocale(), { month: "short" }).replace(".", ""),
       cents: sumOccurrences(occ),
       count: occ.filter((o) => o.recordStatus !== "skipped" && o.recordStatus !== "failed").length,
     };
@@ -106,7 +107,7 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
   const byPayment = (() => {
     const map = new Map<string, { cents: number; count: number }>();
     for (const sub of active) {
-      const label = sub.paymentMethod.trim() || "Sin método indicado";
+      const label = sub.paymentMethod.trim() || t("Sin método indicado");
       const cur = map.get(label) ?? { cents: 0, count: 0 };
       map.set(label, { cents: cur.cents + monthlyEquivalent(sub), count: cur.count + 1 });
     }
@@ -148,7 +149,7 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
       const isMe = isPayerMe(payer);
       if (isMe) {
         const rest = totalMonthly - myMonthly;
-        const names = others.length > 0 ? others : ["Los demás"];
+        const names = others.length > 0 ? others : [t("Los demás")];
         for (const name of names) owesMe.set(name, (owesMe.get(name) ?? 0) + rest / names.length);
       } else {
         iOwe.set(payer, (iOwe.get(payer) ?? 0) + myMonthly);
@@ -165,30 +166,35 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
     const annualRank = [...active].sort((a, b) => monthlyEquivalent(b) - monthlyEquivalent(a));
     for (const sub of active) {
       const reasons: string[] = [];
+      let strong = false;
+      let urgent = false;
       const lastUsed = parseDateKey(sub.lastUsedOn);
       const lastUsedDays = lastUsed ? diffDays(today, lastUsed) : null;
       if (lastUsedDays === null) {
-        reasons.push("nunca has marcado que la uses");
+        strong = true;
+        reasons.push(t("nunca has marcado que la uses"));
       } else if (lastUsedDays >= 90) {
-        reasons.push(`sin marcar uso desde hace ${Math.floor(lastUsedDays / 30)} meses`);
+        strong = true;
+        reasons.push(t("sin marcar uso desde hace {0} meses", Math.floor(lastUsedDays / 30)));
       } else if (lastUsedDays >= 45) {
-        reasons.push(`sin marcar uso desde hace ${lastUsedDays} días`);
+        strong = true;
+        reasons.push(t("sin marcar uso desde hace {0} días", lastUsedDays));
       }
       const sameCat = (byCat.get(sub.category) ?? []).filter((x) => x.id !== sub.id);
       if (sameCat.length >= 1 && ["Streaming", "Música", "Juegos", "Software", "Nube", "Salud"].includes(sub.category)) {
-        reasons.push(`parecida a ${sameCat.slice(0, 2).map((x) => x.name).join(" y ")} (${sub.category})`);
+        reasons.push(t("parecida a {0} ({1})", sameCat.slice(0, 2).map((x) => x.name).join(t(" y ")), categoryLabel(sub.category)));
       }
       if (annualRank.indexOf(sub) < 3 && monthlyEquivalent(sub) >= 1000) {
-        reasons.push("de las más caras al año");
+        reasons.push(t("de las más caras al año"));
       }
       const trial = parseDateKey(sub.trialEndsOn);
-      if (trial && trial >= startOfDay(today)) reasons.push("aún estás en prueba gratuita");
+      if (trial && trial >= startOfDay(today)) { strong = true; urgent = true; reasons.push(t("aún estás en prueba gratuita")); }
       const rise = priceChanges.find((x) => x.subscriptionId === sub.id
         && x.newCents > x.oldCents && (parseDateKey(x.effectiveDate) ?? today) >= startOfDay(today));
-      if (rise) reasons.push("va a subir de precio");
-      // Solo es candidata si hay una señal de verdad, no solo por ser cara.
-      const strong = reasons.some((r) => !r.startsWith("de las más caras") && !r.startsWith("parecida"));
-      const urgent = reasons.some((r) => r.includes("prueba gratuita") || r.includes("subir de precio"));
+      if (rise) { strong = true; urgent = true; reasons.push(t("va a subir de precio")); }
+      // Solo es candidata si hay una señal de verdad, no solo por ser
+      // cara ni por parecerse a otra (strong/urgent se marcan arriba,
+      // sin mirar el texto ya traducido).
       const usedRecently = lastUsedDays !== null && lastUsedDays <= 7;
       if ((strong || reasons.length >= 2) && (!usedRecently || urgent)) {
         out.push({ sub, reasons, savingMonthly: monthlyEquivalent(sub), lastUsedDays });
@@ -231,7 +237,7 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
     }
     const cents = parseAmount(budgetInput);
     if (Number.isNaN(cents) || cents <= 0) {
-      setBudgetError("Pon un presupuesto mayor que 0, por ejemplo 60.");
+      setBudgetError(t("Pon un presupuesto mayor que 0, por ejemplo 60."));
       return;
     }
     setBudgetError("");
@@ -241,11 +247,11 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
   if (subs.length === 0) {
     return (
       <div key="analysis-empty" className="anim-tab">
-        <h1 className="px-1 pt-2 text-3xl font-extrabold tracking-tight">Análisis</h1>
+        <h1 className="px-1 pt-2 text-3xl font-extrabold tracking-tight">{t("Análisis")}</h1>
         <section className="mt-5 rounded-[28px] bg-[var(--surface)] p-6 text-center shadow-sm">
-          <h2 className="text-xl font-extrabold">Todavía no hay nada que analizar</h2>
-          <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--dim)]">Añade tu primera suscripción y aquí verás la previsión de 12 meses, el gasto por categoría y tu presupuesto.</p>
-          <button type="button" onClick={onAdd} className="spring mt-5 rounded-full bg-[var(--accent)] px-5 py-2.5 font-bold text-white">Añadir suscripción</button>
+          <h2 className="text-xl font-extrabold">{t("Todavía no hay nada que analizar")}</h2>
+          <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--dim)]">{t("Añade tu primera suscripción y aquí verás la previsión de 12 meses, el gasto por categoría y tu presupuesto.")}</p>
+          <button type="button" onClick={onAdd} className="spring mt-5 rounded-full bg-[var(--accent)] px-5 py-2.5 font-bold text-white">{t("Añadir suscripción")}</button>
         </section>
       </div>
     );
@@ -254,43 +260,40 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
   return (
     <div key="analysis" className="anim-tab space-y-4">
       <header className="px-1 pt-2">
-        <h1 className="text-3xl font-extrabold tracking-tight">Análisis</h1>
-        <p className="mt-1 text-sm text-[var(--dim)]">Tu gasto real, la previsión y dónde puedes ahorrar.</p>
+        <h1 className="text-3xl font-extrabold tracking-tight">{t("Análisis")}</h1>
+        <p className="mt-1 text-sm text-[var(--dim)]">{t("Tu gasto real, la previsión y dónde puedes ahorrar.")}</p>
       </header>
 
       {alerts.length > 0 && (
-        <section aria-label="Por qué hay un aviso en Análisis" className="rounded-[28px] bg-[#ff375f]/12 p-5 shadow-sm">
+        <section aria-label={t("Por qué hay un aviso en Análisis")} className="rounded-[28px] bg-[#ff375f]/12 p-5 shadow-sm">
           <h2 className="font-extrabold text-[#d61c4e]">
-            {alerts.length === 1 ? "Tienes 1 aviso" : `Tienes ${alerts.length} avisos`}
+            {alerts.length === 1 ? t("Tienes 1 aviso") : t("Tienes {0} avisos", alerts.length)}
           </h2>
           <p className="mt-1 text-sm leading-relaxed">
-            El distintivo rojo «{alerts.length} {alerts.length === 1 ? "aviso" : "avisos"}» de la barra inferior
-            cuenta esto{alerts.length === 1 ? "" : "s"}:
+            {t("El distintivo rojo «")}{alerts.length} {alerts.length === 1 ? t("aviso") : t("avisos")}{t("» de la barra inferior cuenta esto")}{alerts.length === 1 ? "" : "s"}:
           </p>
           <ul className="mt-2 space-y-1.5">
             {alerts.map((alert) => (
               <li key={alert.id}>
                 <button type="button" onClick={() => onOpen(alert.sub)}
                   className="spring w-full rounded-2xl bg-[var(--surface)] px-4 py-2.5 text-left text-sm font-semibold"
-                  aria-label={`Ver ficha de ${alert.sub.name}: ${alert.title}`}>
+                  aria-label={t("Ver ficha de {0}: {1}", alert.sub.name, alert.title)}>
                   {alert.title}
                 </button>
               </li>
             ))}
           </ul>
           <p className="mt-2 text-xs text-[var(--dim)]">
-            Toca un aviso para abrir su ficha y decidir. Cuando deje de aplicar (pasa la fecha,
-            marcas el uso o cancelas), el distintivo desaparece solo.
-          </p>
+            {t("Toca un aviso para abrir su ficha y decidir. Cuando deje de aplicar (pasa la fecha, marcas el uso o cancelas), el distintivo desaparece solo.")} </p>
         </section>
       )}
 
-      <section aria-label="Indicadores" className="grid grid-cols-2 gap-3">
+      <section aria-label={t("Indicadores")} className="grid grid-cols-2 gap-3">
         {[
-          { label: "Media mensual", value: fmt(Math.round(monthlyEq)), detail: `${active.length} activas`, color: "#0a84ff" },
-          { label: "Previsión 12 meses", value: fmt(forecastTotal), detail: "12 meses completos desde este mes", color: "#bf5af2" },
-          { label: "Coste anual estimado", value: fmt(Math.round(monthlyEq * 12)), detail: "media mensual × 12", color: "#ff9f0a" },
-          { label: "Ahorro pausadas", value: `${fmt(Math.round(pausedSaving))}/mes`, detail: `${inactive.length} sin cobrar`, color: "#30d158" },
+          { label: t("Media mensual"), value: fmt(Math.round(monthlyEq)), detail: `${active.length} activas`, color: "#0a84ff" },
+          { label: t("Previsión 12 meses"), value: fmt(forecastTotal), detail: t("12 meses completos desde este mes"), color: "#bf5af2" },
+          { label: t("Coste anual estimado"), value: fmt(Math.round(monthlyEq * 12)), detail: "media mensual × 12", color: "#ff9f0a" },
+          { label: t("Ahorro pausadas"), value: `${fmt(Math.round(pausedSaving))}/mes`, detail: t("{0} sin cobrar", inactive.length), color: "#30d158" },
         ].map((kpi, idx) => (
           <article key={kpi.label} className="anim-rise card-lift rounded-[26px] bg-[var(--surface)] p-4 shadow-sm" style={{ animationDelay: `${idx * 70}ms` }}>
             <span aria-hidden className="block h-1.5 w-9 rounded-full" style={{ background: kpi.color }} />
@@ -301,25 +304,25 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
         ))}
       </section>
 
-      <section aria-label="Qué significa cada cifra" className="rounded-[28px] bg-[var(--surface)] p-5 text-sm leading-relaxed shadow-sm">
-        <h2 className="font-extrabold">¿Cuál es la cifra de verdad?</h2>
+      <section aria-label={t("Qué significa cada cifra")} className="rounded-[28px] bg-[var(--surface)] p-5 text-sm leading-relaxed shadow-sm">
+        <h2 className="font-extrabold">{t("¿Cuál es la cifra de verdad?")}</h2>
         <ul className="mt-2 space-y-1.5 text-[var(--dim)]">
-          <li><strong className="text-[var(--text)]">Previsión 12 meses</strong> suma 12 meses naturales completos empezando por este mes entero (incluido lo ya cobrado): es el dinero real que saldrá si no cambias nada.</li>
-          <li><strong className="text-[var(--text)]">Media mensual</strong> reparte cobros anuales y trimestrales entre los meses: sirve para comparar y para el presupuesto, no es lo que pagas cada mes.</li>
-          <li><strong className="text-[var(--text)]">Coste anual estimado</strong> es la media mensual × 12, una estimación.</li>
-          <li>En Inicio, la cifra grande es lo que <strong className="text-[var(--text)]">queda por cobrar</strong> este mes.</li>
+          <li><strong className="text-[var(--text)]">{t("Previsión 12 meses")}</strong>  {t("suma 12 meses naturales completos empezando por este mes entero (incluido lo ya cobrado): es el dinero real que saldrá si no cambias nada.")}</li>
+          <li><strong className="text-[var(--text)]">{t("Media mensual")}</strong>  {t("reparte cobros anuales y trimestrales entre los meses: sirve para comparar y para el presupuesto, no es lo que pagas cada mes.")}</li>
+          <li><strong className="text-[var(--text)]">{t("Coste anual estimado")}</strong>  {t("es la media mensual × 12, una estimación.")}</li>
+          <li>{t("En Inicio, la cifra grande es lo que")} <strong className="text-[var(--text)]">{t("queda por cobrar")}</strong>  {t("este mes.")}</li>
         </ul>
       </section>
 
       {alerts.length > 0 && (
-        <section aria-label="Avisos" className="rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
-          <h2 className="text-lg font-extrabold">Avisos ({alerts.length})</h2>
-          <p className="mt-1 text-xs text-white/50">Solo se ven al abrir la app. Para un aviso en el móvil, abre la ficha y añade el recordatorio a tu calendario.</p>
+        <section aria-label={t("Avisos")} className="rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
+          <h2 className="text-lg font-extrabold">{t("Avisos (")}{alerts.length})</h2>
+          <p className="mt-1 text-xs text-white/50">{t("Solo se ven al abrir la app. Para un aviso en el móvil, abre la ficha y añade el recordatorio a tu calendario.")}</p>
           <ul className="mt-3 space-y-1">
             {alerts.map((alert) => (
               <li key={alert.id}>
                 <button type="button" onClick={() => onOpen(alert.sub)} className="spring flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left hover:bg-white/8"
-                  aria-label={`Ver ficha de ${alert.sub.name}: ${alert.title}`}>
+                  aria-label={t("Ver ficha de {0}: {1}", alert.sub.name, alert.title)}>
                   <SubIcon sub={alert.sub} size={36} />
                   <span className="min-w-0 flex-1">
                     <span className="block font-semibold leading-snug">{alert.title}</span>
@@ -333,21 +336,21 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
         </section>
       )}
 
-      <section aria-label="Previsión de los próximos 12 meses" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+      <section aria-label={t("Previsión de los próximos 12 meses")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="font-extrabold">Previsión 12 meses</h2>
+          <h2 className="font-extrabold">{t("Previsión 12 meses")}</h2>
           <span className="text-sm font-bold text-[var(--accent)]">{fmt(forecastTotal)}</span>
         </div>
         {selected && (
           <p className="mt-1 text-sm text-[var(--dim)]" role="status">
-            <strong className="text-[var(--text)]">{monthName(selected.y, selected.m)}</strong>: {fmt(selected.cents)} en {selected.count} {selected.count === 1 ? "cobro" : "cobros"}
-            {selectedMonth === 0 ? " (mes completo, incluido lo ya cobrado)" : ""}
+            <strong className="text-[var(--text)]">{monthName(selected.y, selected.m)}</strong>: {fmt(selected.cents)}  {t("en")} {selected.count} {selected.count === 1 ? t("cobro") : t("cobros")}
+            {selectedMonth === 0 ? t(" (mes completo, incluido lo ya cobrado)") : ""}
           </p>
         )}
-        <div className="mt-5 flex h-40 items-end gap-1.5 sm:gap-2.5" role="group" aria-label="Gráfica mensual de previsión">
+        <div className="mt-5 flex h-40 items-end gap-1.5 sm:gap-2.5" role="group" aria-label={t("Gráfica mensual de previsión")}>
           {forecast.map((month, idx) => (
             <button key={`${month.y}-${month.m}`} type="button" onClick={() => setSelectedMonth(idx)}
-              aria-label={`${monthName(month.y, month.m)}: ${fmt(month.cents)}, ${month.count} cobros`}
+              aria-label={t("{0}: {1}, {2} cobros", monthName(month.y, month.m), fmt(month.cents), month.count)}
               aria-pressed={selectedMonth === idx}
               className="spring flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5">
               <span className={`text-[10px] font-bold ${selectedMonth === idx ? "text-[var(--accent)]" : "text-[var(--dim)]"}`}>
@@ -359,49 +362,48 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
             </button>
           ))}
         </div>
-        <p className="mt-2 text-center text-xs text-[var(--dim)]">Toca una barra para ver el detalle del mes</p>
+        <p className="mt-2 text-center text-xs text-[var(--dim)]">{t("Toca una barra para ver el detalle del mes")}</p>
       </section>
 
-      <section aria-label="Presupuesto mensual" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+      <section aria-label={t("Presupuesto mensual")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="font-extrabold">Presupuesto mensual</h2>
+          <h2 className="font-extrabold">{t("Presupuesto mensual")}</h2>
           {budgetPct !== null && (
             <span className={`rounded-full px-2.5 py-1 text-xs font-black ${budgetPct >= 100 ? "bg-[#ff375f]/14 text-[#ff375f]" : budgetPct >= 80 ? "bg-[#ff9f0a]/16 text-[#b25e00]" : "bg-[#30d158]/14 text-[#137a37]"}`}>
-              {budgetPct}% usado
-            </span>
+              {budgetPct}{t("% usado")} </span>
           )}
         </div>
         {budget !== null && budget > 0 ? (
           <>
             <p className="mt-2 text-sm text-[var(--dim)]">
-              Media de <strong className="text-[var(--text)]">{fmt(Math.round(monthlyEq))}</strong> sobre <strong className="text-[var(--text)]">{fmt(budget)}</strong>
+              {t("Media de")} <strong className="text-[var(--text)]">{fmt(Math.round(monthlyEq))}</strong>  {t("sobre")} <strong className="text-[var(--text)]">{fmt(budget)}</strong>
               {monthlyEq <= budget
-                ? <> · te quedan <strong className="text-[#137a37]">{fmt(Math.round(budget - monthlyEq))}</strong> de margen</>
-                : <> · te pasas <strong className="text-[#ff375f]">{fmt(Math.round(monthlyEq - budget))}</strong></>}
+                ? <>  {t("· te quedan")} <strong className="text-[#137a37]">{fmt(Math.round(budget - monthlyEq))}</strong>  {t("de margen")}</>
+                : <>  {t("· te pasas")} <strong className="text-[#ff375f]">{fmt(Math.round(monthlyEq - budget))}</strong></>}
             </p>
-            <div className="mt-3 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]" role="progressbar" aria-valuenow={Math.min(100, budgetPct ?? 0)} aria-valuemin={0} aria-valuemax={100} aria-label="Presupuesto mensual usado">
+            <div className="mt-3 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]" role="progressbar" aria-valuenow={Math.min(100, budgetPct ?? 0)} aria-valuemin={0} aria-valuemax={100} aria-label={t("Presupuesto mensual usado")}>
               <div className={`h-full rounded-full transition-all duration-700 ${(budgetPct ?? 0) >= 100 ? "bg-[#ff375f]" : (budgetPct ?? 0) >= 80 ? "bg-[#ff9f0a]" : "bg-gradient-to-r from-[#30d158] to-[#64d2ff]"}`}
                 style={{ width: `${Math.min(100, budgetPct ?? 0)}%` }} />
             </div>
           </>
         ) : (
-          <p className="mt-2 text-sm text-[var(--dim)]">Fija un límite y la app te avisará visualmente cuando tu media mensual se acerque o lo supere.</p>
+          <p className="mt-2 text-sm text-[var(--dim)]">{t("Fija un límite y la app te avisará visualmente cuando tu media mensual se acerque o lo supere.")}</p>
         )}
         <div className="mt-4 flex gap-2">
           <div className="flex-1">
-            <label htmlFor="budget" className="sr-only">Presupuesto mensual</label>
+            <label htmlFor="budget" className="sr-only">{t("Presupuesto mensual")}</label>
             <input id="budget" inputMode="decimal" value={budgetInput} onChange={(e) => setBudgetInput(e.target.value)}
               placeholder="60" className="w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
           </div>
           <button type="button" onClick={saveBudget} disabled={savingSettings}
             className="spring rounded-2xl bg-[var(--accent)] px-5 font-bold text-white disabled:opacity-50">
-            {savingSettings ? "Guardando…" : budgetInput.trim() ? "Guardar" : "Quitar"}
+            {savingSettings ? t("Guardando…") : budgetInput.trim() ? t("Guardar") : t("Quitar")}
           </button>
         </div>
         {budgetError && <p role="alert" className="mt-2 text-sm font-semibold text-[#ff375f]">{budgetError}</p>}
         <div className="mt-5">
-          <span className="mb-1.5 block text-sm font-semibold text-[var(--dim)]">Moneda</span>
-          <div className="grid grid-cols-3 gap-1 rounded-2xl bg-[var(--surface-2)] p-1" role="group" aria-label="Moneda">
+          <span className="mb-1.5 block text-sm font-semibold text-[var(--dim)]">{t("Moneda")}</span>
+          <div className="grid grid-cols-3 gap-1 rounded-2xl bg-[var(--surface-2)] p-1" role="group" aria-label={t("Moneda")}>
             {(["EUR", "USD", "GBP"] as Currency[]).map((c) => (
               <button key={c} type="button" aria-pressed={currency === c}
                 onClick={() => { if (c !== currency) setPendingCurrency(c); }}
@@ -411,21 +413,17 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
             ))}
           </div>
           <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
-            Es tu <strong>moneda principal</strong>: cada suscripción puede estar en otra moneda y los totales se convierten con los tipos de cambio de abajo.
-          </p>
+            {t("Es tu")} <strong>{t("moneda principal")}</strong>{t(": cada suscripción puede estar en otra moneda y los totales se convierten con los tipos de cambio de abajo.")} </p>
           {pendingCurrency && (
             <div className="anim-rise mt-3 rounded-2xl bg-[#ff9f0a]/14 p-4" role="alert">
               <p className="text-sm font-semibold">
-                ¿Cambiar tu moneda principal a {pendingCurrency}? Los importes guardados no cambian; los totales se convertirán con los tipos de cambio.
-              </p>
+                {t("¿Cambiar tu moneda principal a")} {pendingCurrency}{t("? Los importes guardados no cambian; los totales se convertirán con los tipos de cambio.")} </p>
               <div className="mt-3 flex gap-2">
                 <button type="button" className="spring flex-1 rounded-xl bg-[#101018] py-2.5 font-bold text-white"
                   onClick={() => { onSaveSettings({ ...settings, currency: pendingCurrency }); setPendingCurrency(null); }}>
-                  Sí, cambiar moneda principal
-                </button>
+                  {t("Sí, cambiar moneda principal")} </button>
                 <button type="button" className="spring flex-1 rounded-xl bg-[var(--surface)] py-2.5 font-bold" onClick={() => setPendingCurrency(null)}>
-                  Mejor no
-                </button>
+                  {t("Mejor no")} </button>
               </div>
             </div>
           )}
@@ -433,56 +431,55 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
       </section>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Breakdown title="Gasto por categoría / mes" rows={byCategory} fmt={fmt} />
-        <Breakdown title="Gasto por método de pago / mes" rows={byPayment} fmt={fmt} />
+        <Breakdown title={t("Gasto por categoría / mes")} rows={byCategory} fmt={fmt} />
+        <Breakdown title={t("Gasto por método de pago / mes")} rows={byPayment} fmt={fmt} />
       </div>
 
-      <section aria-label="Servicios más caros" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
-        <h2 className="font-extrabold">Los que más pesan cada mes</h2>
+      <section aria-label={t("Servicios más caros")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="font-extrabold">{t("Los que más pesan cada mes")}</h2>
         <ul className="mt-3 space-y-1">
           {top.map((sub, idx) => (
             <li key={sub.id}>
               <button type="button" onClick={() => onOpen(sub)} className="spring flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left hover:bg-[var(--surface-2)]"
-                aria-label={`Ver ficha de ${sub.name}, ${fmt(Math.round(monthlyEquivalent(sub)))} al mes`}>
+                aria-label={t("Ver ficha de {0}, {1} al mes", sub.name, fmt(Math.round(monthlyEquivalent(sub))))}>
                 <span className="w-5 text-center text-sm font-black text-[var(--dim)]">{idx + 1}</span>
                 <SubIcon sub={sub} size={36} delay={idx * 60} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{sub.name}</span>
-                  <span className="block text-xs text-[var(--dim)]">{sub.category} · {fmt(personalAmount(sub))} {CYCLE_SHORT[sub.cycle]}</span>
+                  <span className="block text-xs text-[var(--dim)]">{categoryLabel(sub.category)} · {fmt(personalAmount(sub))} {CYCLE_SHORT[sub.cycle]}</span>
                 </span>
                 <span className="text-right">
-                  <span className="block font-bold">{fmt(Math.round(monthlyEquivalent(sub)))}/mes</span>
-                  <span className="block text-[11px] text-[var(--dim)]">{monthlyEq > 0 ? `${Math.round((monthlyEquivalent(sub) / monthlyEq) * 100)}% del total` : ""}</span>
+                  <span className="block font-bold">{fmt(Math.round(monthlyEquivalent(sub)))}{t("/mes")}</span>
+                  <span className="block text-[11px] text-[var(--dim)]">{monthlyEq > 0 ? t("{0}% del total", Math.round((monthlyEquivalent(sub) / monthlyEq) * 100)) : ""}</span>
                 </span>
               </button>
             </li>
           ))}
-          {top.length === 0 && <li className="py-3 text-sm text-[var(--dim)]">No hay suscripciones activas.</li>}
+          {top.length === 0 && <li className="py-3 text-sm text-[var(--dim)]">{t("No hay suscripciones activas.")}</li>}
         </ul>
       </section>
 
 
-      <section aria-label="Hasta tu próxima nómina" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
-        <h2 className="font-extrabold">Hasta tu próxima nómina</h2>
+      <section aria-label={t("Hasta tu próxima nómina")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="font-extrabold">{t("Hasta tu próxima nómina")}</h2>
         {nextPayday ? (
           <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-            Cobras el <strong className="text-[var(--text)]">{shortDate(nextPayday)}</strong> ({relativeDay(nextPayday, today)}).
-            Antes de ese día se cobrarán <strong className="text-[var(--text)]">{fmt(untilPaydayTotal)}</strong> en {untilPayday.length} {untilPayday.length === 1 ? "cobro" : "cobros"}
+            {t("Cobras el")} <strong className="text-[var(--text)]">{shortDate(nextPayday)}</strong> ({relativeDay(nextPayday, today)}{t("). Antes de ese día se cobrarán")} <strong className="text-[var(--text)]">{fmt(untilPaydayTotal)}</strong>  {t("en")} {untilPayday.length} {untilPayday.length === 1 ? t("cobro") : t("cobros")}
             {untilPayday.length > 0 ? <>: {untilPayday.slice(0, 5).map((o) => `${o.sub.name} ${fmt(o.amountCents)}`).join(" · ")}{untilPayday.length > 5 ? "…" : ""}</> : ""}.
             {budget !== null && budget > 0 && (
               untilPaydayTotal <= budget
-                ? <> Vas dentro de tu presupuesto de {fmt(budget)}.</>
-                : <> Ojo: supera tu presupuesto de {fmt(budget)}.</>
+                ? <>  {t("Vas dentro de tu presupuesto de")} {fmt(budget)}.</>
+                : <>  {t("Ojo: supera tu presupuesto de")} {fmt(budget)}.</>
             )}
           </p>
         ) : (
-          <p className="mt-2 text-sm text-[var(--dim)]">Pon el día que cobras y verás cuánto se te va en suscripciones antes de la próxima nómina.</p>
+          <p className="mt-2 text-sm text-[var(--dim)]">{t("Pon el día que cobras y verás cuánto se te va en suscripciones antes de la próxima nómina.")}</p>
         )}
         <div className="mt-4 flex gap-2">
           <div className="flex-1">
-            <label htmlFor="payday" className="sr-only">Día de nómina (1 a 31)</label>
+            <label htmlFor="payday" className="sr-only">{t("Día de nómina (1 a 31)")}</label>
             <input id="payday" type="number" inputMode="numeric" min={1} max={31} value={paydayInput}
-              onChange={(e) => setPaydayInput(e.target.value)} placeholder="Día de nómina, ej.: 28"
+              onChange={(e) => setPaydayInput(e.target.value)} placeholder={t("Día de nómina, ej.: 28")}
               className="w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
           </div>
           <button type="button" disabled={savingSettings}
@@ -491,39 +488,35 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
               onSaveSettings({ ...settings, paydayDay: Number.isInteger(day) && day >= 1 && day <= 31 ? day : null });
             }}
             className="spring rounded-2xl bg-[var(--accent)] px-5 font-bold text-white disabled:opacity-50">
-            Guardar
-          </button>
+            {t("Guardar")} </button>
         </div>
       </section>
 
       <ShareSummary active={active} balance={household} today={today} fmt={fmt} onFlash={onFlash} />
 
       {priceRises.length > 0 && (
-        <section aria-label="Lo que han subido tus precios" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
-          <h2 className="font-extrabold">Lo que han subido tus precios</h2>
+        <section aria-label={t("Lo que han subido tus precios")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+          <h2 className="font-extrabold">{t("Lo que han subido tus precios")}</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-            Comparado con el precio con el que empezaste cada una, hoy pagas{" "}
+            {t("Comparado con el precio con el que empezaste cada una, hoy pagas")}{" "}
             <strong className={priceRisesTotalYear > 0 ? "text-[#d61c4e]" : "text-[#137a37]"}>
-              {fmt(Math.abs(priceRisesTotalYear))} {priceRisesTotalYear > 0 ? "más" : "menos"} al año
-            </strong>{" "}
-            entre todas (solo tu parte).
-          </p>
+              {fmt(Math.abs(priceRisesTotalYear))} {priceRisesTotalYear > 0 ? t("más") : t("menos")}  {t("al año")} </strong>{" "}
+            {t("entre todas (solo tu parte).")} </p>
           <ul className="mt-3 space-y-1">
             {priceRises.map(({ sub, deltaYear, original }) => (
               <li key={sub.id}>
                 <button type="button" onClick={() => onOpen(sub)}
                   className="spring flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left hover:bg-[var(--surface-2)]"
-                  aria-label={`Ver ficha de ${sub.name}: te cuesta ${fmt(Math.abs(deltaYear))} ${deltaYear > 0 ? "más" : "menos"} al año que cuando empezaste`}>
+                  aria-label={t("Ver ficha de {0}: te cuesta {1} {2} al año que cuando empezaste", sub.name, fmt(Math.abs(deltaYear)), deltaYear > 0 ? t("más") : t("menos"))}>
                   <SubIcon sub={sub} size={36} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-semibold">{sub.name}</span>
                     <span className="block text-xs text-[var(--dim)]">
-                      Empezaste en {fmtFor(sub.currency)(original)} {CYCLE_SHORT[sub.cycle]} y ahora son {fmtFor(sub.currency)(currentAmount(sub))}
+                      {t("Empezaste en")} {fmtFor(sub.currency)(original)} {CYCLE_SHORT[sub.cycle]}  {t("y ahora son")} {fmtFor(sub.currency)(currentAmount(sub))}
                     </span>
                   </span>
                   <span className={`shrink-0 font-extrabold ${deltaYear > 0 ? "text-[#d61c4e]" : "text-[#137a37]"}`}>
-                    {deltaYear > 0 ? "+" : "−"}{fmt(Math.abs(deltaYear))}/año
-                  </span>
+                    {deltaYear > 0 ? "+" : "−"}{fmt(Math.abs(deltaYear))}{t("/año")} </span>
                 </button>
               </li>
             ))}
@@ -531,33 +524,28 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
         </section>
       )}
 
-      <section aria-label="Revisión merece la pena" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
-        <h2 className="text-lg font-extrabold">Revisión mensual: ¿merece la pena?</h2>
+      <section aria-label={t("Revisión merece la pena")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="text-lg font-extrabold">{t("Revisión mensual: ¿merece la pena?")}</h2>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-          Marca «lo he usado» cuando uses un servicio y aquí saldrán las candidatas a cancelar:
-          las que llevas meses sin usar, las duplicadas o parecidas y las más caras al año.
-        </p>
+          {t("Marca «lo he usado» cuando uses un servicio y aquí saldrán las candidatas a cancelar: las que llevas meses sin usar, las duplicadas o parecidas y las más caras al año.")} </p>
         <div className="mt-4 grid grid-cols-2 gap-2 text-center">
           <div className="rounded-2xl bg-[#30d158]/12 px-3 py-3">
-            <span className="block text-xl font-extrabold text-[#137a37]">{fmt(Math.round(pausedSaving * 12))}/año</span>
+            <span className="block text-xl font-extrabold text-[#137a37]">{fmt(Math.round(pausedSaving * 12))}{t("/año")}</span>
             <span className="block text-xs font-semibold text-[var(--dim)]">
-              ya ahorrado con {inactive.length} pausadas/canceladas ({fmt(Math.round(pausedSaving))}/mes)
-            </span>
+              {t("ya ahorrado con")} {inactive.length}  {t("pausadas/canceladas (")}{fmt(Math.round(pausedSaving))}{t("/mes)")} </span>
           </div>
           <div className="rounded-2xl bg-[#ff9f0a]/13 px-3 py-3">
-            <span className="block text-xl font-extrabold text-[#b25e00]">{fmt(Math.round(reviewPotentialYearly))}/año</span>
+            <span className="block text-xl font-extrabold text-[#b25e00]">{fmt(Math.round(reviewPotentialYearly))}{t("/año")}</span>
             <span className="block text-xs font-semibold text-[var(--dim)]">
-              ahorrarías cancelando las {reviewCandidates.length} candidatas de abajo
-            </span>
+              {t("ahorrarías cancelando las")} {reviewCandidates.length}  {t("candidatas de abajo")} </span>
           </div>
         </div>
         {neverUsed > 0 && active.length > 0 && (
           <p className="mt-3 rounded-2xl bg-[var(--surface-2)] px-4 py-2.5 text-sm font-semibold">
-            {neverUsed} de {active.length} activas aún no tienen uso marcado. Toca «Lo he usado hoy» en las que sí uses y la revisión será de verdad.
-          </p>
+            {neverUsed}  {t("de")} {active.length}  {t("activas aún no tienen uso marcado. Toca «Lo he usado hoy» en las que sí uses y la revisión será de verdad.")} </p>
         )}
         {reviewCandidates.length === 0 ? (
-          <p className="mt-3 text-sm text-[var(--dim)]">Nada huele raro: todo se usa, sin duplicadas claras ni subidas a la vista. Buen trabajo.</p>
+          <p className="mt-3 text-sm text-[var(--dim)]">{t("Nada huele raro: todo se usa, sin duplicadas claras ni subidas a la vista. Buen trabajo.")}</p>
         ) : (
           <ul className="mt-4 space-y-2.5">
             {reviewCandidates.map(({ sub, reasons, savingMonthly, lastUsedDays }) => (
@@ -568,26 +556,25 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
                     <span className="block truncate font-bold">{sub.name}</span>
                     <span className="block text-xs leading-snug text-[var(--dim)]">
                       {reasons.join(" · ")}
-                      {lastUsedDays !== null && lastUsedDays < 45 ? ` · último uso hace ${lastUsedDays} días` : ""}
+                      {lastUsedDays !== null && lastUsedDays < 45 ? t(" · último uso hace {0} días", lastUsedDays) : ""}
                     </span>
                   </span>
                   <span className="shrink-0 text-right">
-                    <span className="block font-extrabold text-[#137a37]">−{fmt(Math.round(savingMonthly * 12))}/año</span>
-                    <span className="block text-[11px] text-[var(--dim)]">si la cancelas ({fmt(Math.round(savingMonthly))}/mes)</span>
+                    <span className="block font-extrabold text-[#137a37]">−{fmt(Math.round(savingMonthly * 12))}{t("/año")}</span>
+                    <span className="block text-[11px] text-[var(--dim)]">{t("si la cancelas (")}{fmt(Math.round(savingMonthly))}{t("/mes)")}</span>
                   </span>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <button type="button" onClick={() => onMarkUsed(sub)}
                     disabled={lastUsedDays === 0}
                     className="spring rounded-xl bg-[#30d158]/18 py-2.5 text-sm font-bold text-[#137a37] disabled:opacity-50"
-                    aria-label={`Marcar que hoy has usado ${sub.name}`}>
-                    {lastUsedDays === 0 ? "Usada hoy ✓" : "Lo he usado hoy"}
+                    aria-label={t("Marcar que hoy has usado {0}", sub.name)}>
+                    {lastUsedDays === 0 ? t("Usada hoy ✓") : t("Lo he usado hoy")}
                   </button>
                   <button type="button" onClick={() => onOpen(sub)}
                     className="spring rounded-xl bg-[var(--surface)] py-2.5 text-sm font-bold"
-                    aria-label={`Abrir la ficha de ${sub.name} para decidir`}>
-                    Ver ficha y decidir
-                  </button>
+                    aria-label={t("Abrir la ficha de {0} para decidir", sub.name)}>
+                    {t("Ver ficha y decidir")} </button>
                 </div>
               </li>
             ))}
@@ -595,7 +582,7 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
         )}
         {active.length > 0 && (
           <>
-            <h3 className="mt-5 font-extrabold">Uso registrado</h3>
+            <h3 className="mt-5 font-extrabold">{t("Uso registrado")}</h3>
             <ul className="mt-2 space-y-1">
               {[...active]
                 .sort((a, b) => (a.lastUsedOn ?? "").localeCompare(b.lastUsedOn ?? ""))
@@ -608,17 +595,16 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold">{sub.name}</span>
                         <span className="block text-xs text-[var(--dim)]">
-                          {days === null ? "Sin uso marcado nunca"
-                            : days === 0 ? "Usada hoy"
-                            : days === 1 ? "Último uso ayer"
-                            : `Último uso hace ${days} días (${shortDate(last as Date)})`}
-                          {" · "}{fmt(Math.round(monthlyEquivalent(sub) * 12))}/año
-                        </span>
+                          {days === null ? t("Sin uso marcado nunca")
+                            : days === 0 ? t("Usada hoy")
+                            : days === 1 ? t("Último uso ayer")
+                            : t("Último uso hace {0} días ({1})", days, shortDate(last as Date))}
+                          {" · "}{fmt(Math.round(monthlyEquivalent(sub) * 12))}{t("/año")} </span>
                       </span>
                       <button type="button" onClick={() => onMarkUsed(sub)} disabled={days === 0}
                         className="spring shrink-0 rounded-full bg-[#30d158]/16 px-3 py-1.5 text-xs font-bold text-[#137a37] disabled:opacity-50"
-                        aria-label={`Marcar uso de hoy de ${sub.name} en uso registrado`}>
-                        {days === 0 ? "Hoy ✓" : "Lo he usado"}
+                        aria-label={t("Marcar uso de hoy de {0} en uso registrado", sub.name)}>
+                        {days === 0 ? t("Hoy ✓") : t("Lo he usado")}
                       </button>
                     </li>
                   );
@@ -629,44 +615,39 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
       </section>
 
       {annualCompare.length > 0 && (
-        <section aria-label="Comparador mensual contra anual" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
-          <h2 className="font-extrabold">¿Mensual o anual?</h2>
+        <section aria-label={t("Comparador mensual contra anual")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+          <h2 className="font-extrabold">{t("¿Mensual o anual?")}</h2>
           <ul className="mt-2 space-y-2 text-sm text-[var(--dim)]">
             {annualCompare.map(({ sub, yearlyMonthly, annualShare, saving }) => (
               <li key={sub.id}>
-                <strong className="text-[var(--text)]">{sub.name}</strong>: pagando cada mes son {fmt(yearlyMonthly)}/año;
-                el plan anual cuesta {fmt(annualShare)}/año.{" "}
+                <strong className="text-[var(--text)]">{sub.name}</strong>{t(": pagando cada mes son")} {fmt(yearlyMonthly)}{t("/año; el plan anual cuesta")} {fmt(annualShare)}{t("/año.")}{" "}
                 {saving > 0
-                  ? <strong className="text-[#137a37]">Ahorrarías {fmt(saving)} al año con el anual.</strong>
+                  ? <strong className="text-[#137a37]">{t("Ahorrarías")} {fmt(saving)}  {t("al año con el anual.")}</strong>
                   : saving < 0
-                    ? <strong className="text-[#d61c4e]">El anual te saldría {fmt(-saving)} más caro.</strong>
-                    : "Sale igual."}
+                    ? <strong className="text-[#d61c4e]">{t("El anual te saldría")} {fmt(-saving)}  {t("más caro.")}</strong>
+                    : t("Sale igual.")}
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs text-[var(--dim)]">Pon el precio del plan anual en «Más opciones» al editar cada servicio mensual.</p>
+          <p className="mt-2 text-xs text-[var(--dim)]">{t("Pon el precio del plan anual en «Más opciones» al editar cada servicio mensual.")}</p>
         </section>
       )}
 
-      <section aria-label="Avisos fuera de la app" className="rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
-        <h2 className="font-extrabold">Avisos fuera de la app</h2>
+      <section aria-label={t("Avisos fuera de la app")} className="rounded-[28px] bg-[#101018] p-5 text-white shadow-xl">
+        <h2 className="font-extrabold">{t("Avisos fuera de la app")}</h2>
         <p className="mt-1 text-sm leading-relaxed text-white/60">
-          Los avisos de cobro llegan por correo a los miembros del hogar.
-          Si activas el resumen de los lunes, cada lunes os llega solo un resumen
-          de los cobros de la semana. Y con el botón de abajo puedes añadir
-          recordatorios recurrentes al calendario de tu móvil.
-        </p>
+          {t("Los avisos de cobro llegan por correo a los miembros del hogar. Si activas el resumen de los lunes, cada lunes os llega solo un resumen de los cobros de la semana. Y con el botón de abajo puedes añadir recordatorios recurrentes al calendario de tu móvil.")} </p>
         <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-white/10 px-4 py-3">
           <div className="min-w-0">
-            <p className="font-bold">Resumen automático los lunes</p>
+            <p className="font-bold">{t("Resumen automático los lunes")}</p>
             <p className="text-xs leading-relaxed text-white/55">
               {settings.weeklySummary
-                ? "Activado: cada lunes llega el resumen de la semana a los miembros del hogar."
-                : "Apagado. Actívalo si quieres el resumen de la semana cada lunes."}
+                ? t("Activado: cada lunes llega el resumen de la semana a los miembros del hogar.")
+                : t("Apagado. Actívalo si quieres el resumen de la semana cada lunes.")}
             </p>
           </div>
           <button type="button" role="switch" aria-checked={settings.weeklySummary}
-            aria-label="Resumen automático los lunes"
+            aria-label={t("Resumen automático los lunes")}
             disabled={savingSettings}
             onClick={() => onSaveSettings({ ...settings, weeklySummary: !settings.weeklySummary })}
             className={`spring relative h-8 w-14 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
@@ -680,54 +661,48 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
           <button type="button"
             onClick={() => {
               const n = downloadAllIcs(subs, today);
-              onFlash(n > 0 ? `${n} recordatorios recurrentes descargados: ábrelos para añadirlos a tu calendario` : "No hay suscripciones activas que exportar");
+              onFlash(n > 0 ? t("{0} recordatorios recurrentes descargados: ábrelos para añadirlos a tu calendario", n) : t("No hay suscripciones activas que exportar"));
             }}
             className="spring rounded-2xl bg-[#30d158] px-4 py-3 font-bold text-[#0b2e16]"
-            aria-label="Exportar todos los recordatorios recurrentes al calendario del móvil">
-            Recordatorios para mi calendario
-          </button>
+            aria-label={t("Exportar todos los recordatorios recurrentes al calendario del móvil")}>
+            {t("Recordatorios para mi calendario")} </button>
           <a
-            href={`mailto:${encodeURIComponent(emailInput.trim())}?subject=${encodeURIComponent("Resumen semanal de suscripciones")}&body=${encodeURIComponent(
-              `Media mensual: ${fmt(Math.round(monthlyEq))}\nPrevisión 12 meses: ${fmt(forecastTotal)}\n\nPróximos cobros:\n${occurrencesBetween(subs, today, new Date(today.getFullYear(), today.getMonth(), today.getDate() + 6)).map((o) => `- ${o.sub.name}: ${fmt(o.amountCents)} el ${shortDate(o.date)}`).join("\n") || "- Ninguno esta semana"}`,
+            href={`mailto:${encodeURIComponent(emailInput.trim())}?subject=${encodeURIComponent(t("Resumen semanal de suscripciones"))}&body=${encodeURIComponent(
+              t("Media mensual: {0}\nPrevisión 12 meses: {1}\n\nPróximos cobros:\n{2}", fmt(Math.round(monthlyEq)), fmt(forecastTotal), occurrencesBetween(subs, today, new Date(today.getFullYear(), today.getMonth(), today.getDate() + 6)).map((o) => t("- {0}: {1} el {2}", o.sub.name, fmt(o.amountCents), shortDate(o.date))).join("\n") || t("- Ninguno esta semana")),
             )}`}
             className="spring flex items-center justify-center rounded-2xl bg-white/12 px-4 py-3 text-center font-bold"
-            aria-label="Preparar un resumen manual por correo">
-            Resumen manual por correo
-          </a>
+            aria-label={t("Preparar un resumen manual por correo")}>
+            {t("Resumen manual por correo")} </a>
         </div>
         <div className="mt-4 flex gap-2">
           <div className="flex-1">
-            <label htmlFor="summary-email" className="sr-only">Tu correo para el resumen semanal</label>
+            <label htmlFor="summary-email" className="sr-only">{t("Tu correo para el resumen semanal")}</label>
             <input id="summary-email" {...FIELDS.updateSettings.email} type="email" inputMode="email" value={emailInput}
               disabled={settings.isOwner === false}
-              onChange={(e) => setEmailInput(e.target.value)} placeholder="tu@correo.es"
+              onChange={(e) => setEmailInput(e.target.value)} placeholder={t("tu@correo.es")}
               className="w-full rounded-2xl bg-white/10 px-4 py-3 text-base text-white outline-none placeholder:text-white/40 focus:ring-2 focus:ring-[#64d2ff]" />
           </div>
           <button type="button" disabled={savingSettings || settings.isOwner === false}
             onClick={() => onSaveSettings({ ...settings, email: emailInput.trim() })}
             className="spring rounded-2xl bg-[var(--accent)] px-5 font-bold text-white disabled:opacity-50">
-            Guardar
-          </button>
+            {t("Guardar")} </button>
         </div>
         <p className="mt-2 text-xs text-white/45">
           {settings.isOwner === false
-            ? "El correo extra de avisos solo lo puede cambiar la persona que creó el hogar. Los avisos de cobro llegan a los miembros del hogar."
+            ? t("El correo extra de avisos solo lo puede cambiar la persona que creó el hogar. Los avisos de cobro llegan a los miembros del hogar.")
             : settings.email
-              ? `Correo extra: ${settings.email}. Solo recibe el resumen de los lunes si está confirmado; los avisos de cobro van solo a los miembros del hogar.`
-              : "Correo extra opcional: si lo pones y lo confirmas, también recibirá el resumen de los lunes. Los avisos de cobro van solo a los miembros del hogar."}
+              ? t("Correo extra: {0}. Solo recibe el resumen de los lunes si está confirmado; los avisos de cobro van solo a los miembros del hogar.", settings.email)
+              : t("Correo extra opcional: si lo pones y lo confirmas, también recibirá el resumen de los lunes. Los avisos de cobro van solo a los miembros del hogar.")}
         </p>
         {settings.email && settings.emailVerified === false && settings.isOwner !== false && (
           <div className="anim-rise mt-3 rounded-2xl bg-white/10 p-4">
             <p className="text-sm font-semibold text-white">
-              Falta confirmar ese correo: te hemos mandado un código de 6 números a {settings.email}.
-              Hasta que lo confirmes, el resumen de los lunes no se mandará a esa dirección
-              (a los miembros del hogar sí les llega).
-            </p>
+              {t("Falta confirmar ese correo: te hemos mandado un código de 6 números a")} {settings.email}{t(". Hasta que lo confirmes, el resumen de los lunes no se mandará a esa dirección (a los miembros del hogar sí les llega).")} </p>
             <div className="mt-3 flex gap-2">
-              <label htmlFor="summary-email-code" className="sr-only">Código de confirmación del correo</label>
+              <label htmlFor="summary-email-code" className="sr-only">{t("Código de confirmación del correo")}</label>
               <input id="summary-email-code" type="text" inputMode="numeric" autoComplete="one-time-code"
                 value={verifyCode} onChange={(e) => setVerifyCode(e.target.value)}
-                placeholder="Código de 6 números" maxLength={6}
+                placeholder={t("Código de 6 números")} maxLength={6}
                 className="min-w-0 flex-1 rounded-2xl bg-white/10 px-4 py-3 text-base text-white outline-none placeholder:text-white/40 focus:ring-2 focus:ring-[#64d2ff]" />
               <button type="button" disabled={verifying}
                 onClick={async () => {
@@ -736,46 +711,43 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
                   try {
                     await api.verifySettingsEmail({ code: verifyCode.trim() });
                     setVerifyCode("");
-                    onFlash("Correo confirmado: recibirá el resumen de los lunes");
+                    onFlash(t("Correo confirmado: recibirá el resumen de los lunes"));
                     void queryClient.invalidateQueries();
                   } catch (e) {
-                    setVerifyError(e instanceof Error ? e.message : "No se ha podido confirmar.");
+                    setVerifyError(e instanceof Error ? e.message : t("No se ha podido confirmar."));
                   } finally {
                     setVerifying(false);
                   }
                 }}
                 className="spring shrink-0 rounded-2xl bg-[#30d158] px-5 py-3 font-bold text-[#0b2e16] disabled:opacity-50"
-                aria-label="Confirmar el correo con el código">
-                {verifying ? "…" : "Confirmar"}
+                aria-label={t("Confirmar el correo con el código")}>
+                {verifying ? "…" : t("Confirmar")}
               </button>
             </div>
             {verifyError && <p role="alert" className="mt-2 text-sm font-semibold text-[#ffb3c2]">{verifyError}</p>}
             <p className="mt-2 text-xs text-white/45">
-              ¿No te llega? Revisa el correo no deseado, o guarda el correo otra vez para recibir un código nuevo.
-            </p>
+              {t("¿No te llega? Revisa el correo no deseado, o guarda el correo otra vez para recibir un código nuevo.")} </p>
           </div>
         )}
         {settings.email && settings.emailVerified && (
           <p className="mt-2 text-xs font-semibold text-[#7be495]">
-            Correo confirmado: {settings.email} recibirá también el resumen de los lunes.
-          </p>
+            {t("Correo confirmado:")} {settings.email}  {t("recibirá también el resumen de los lunes.")} </p>
         )}
       </section>
 
-      <section aria-label="Tipos de cambio" className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
-        <h2 className="font-extrabold">Tipos de cambio</h2>
+      <section aria-label={t("Tipos de cambio")} className="rounded-[28px] bg-[var(--surface)] p-5 shadow-sm">
+        <h2 className="font-extrabold">{t("Tipos de cambio")}</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Para convertir suscripciones en dólares o libras a tu moneda principal ({currency}).
-          Ajústalos cuando quieras: 1 $ = {usdRateInput} € · 1 £ = {gbpRateInput} €.
+          {t("Para convertir suscripciones en dólares o libras a tu moneda principal (")}{currency}{t("). Ajústalos cuando quieras: 1 $ =")} {usdRateInput} € · 1 £ = {gbpRateInput} €.
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2">
           <div>
-            <label htmlFor="usd-rate" className="mb-1 block text-xs font-semibold text-[var(--dim)]">1 dólar en euros</label>
+            <label htmlFor="usd-rate" className="mb-1 block text-xs font-semibold text-[var(--dim)]">{t("1 dólar en euros")}</label>
             <input id="usd-rate" inputMode="decimal" value={usdRateInput} onChange={(e) => setUsdRateInput(e.target.value)}
               className="w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
           </div>
           <div>
-            <label htmlFor="gbp-rate" className="mb-1 block text-xs font-semibold text-[var(--dim)]">1 libra en euros</label>
+            <label htmlFor="gbp-rate" className="mb-1 block text-xs font-semibold text-[var(--dim)]">{t("1 libra en euros")}</label>
             <input id="gbp-rate" inputMode="decimal" value={gbpRateInput} onChange={(e) => setGbpRateInput(e.target.value)}
               className="w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--accent)]" />
           </div>
@@ -784,19 +756,18 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
           onClick={() => {
             const usd = Math.round(parseFloat(usdRateInput.replace(",", ".")) * 1000);
             const gbp = Math.round(parseFloat(gbpRateInput.replace(",", ".")) * 1000);
-            if (!(usd > 0) || !(gbp > 0)) { onFlash("Pon tipos de cambio válidos, por ejemplo 0,92"); return; }
+            if (!(usd > 0) || !(gbp > 0)) { onFlash(t("Pon tipos de cambio válidos, por ejemplo 0,92")); return; }
             onSaveSettings({ ...settings, usdRateMilli: usd, gbpRateMilli: gbp });
           }}
           className="spring mt-3 w-full rounded-2xl bg-[var(--surface-2)] py-3 font-bold disabled:opacity-50">
-          Guardar tipos de cambio
-        </button>
+          {t("Guardar tipos de cambio")} </button>
       </section>
 
-      <section aria-label="Ideas para ahorrar" className="space-y-2">
-        <SectionTitle>Para revisar</SectionTitle>
+      <section aria-label={t("Ideas para ahorrar")} className="space-y-2">
+        <SectionTitle>{t("Para revisar")}</SectionTitle>
         {bigRenewals.length > 0 && (
           <article className="rounded-[26px] bg-[#ff9f0a]/13 p-4">
-            <h3 className="font-bold">Renovaciones grandes en 90 días</h3>
+            <h3 className="font-bold">{t("Renovaciones grandes en 90 días")}</h3>
             <p className="mt-1 text-sm text-[var(--dim)]">
               {bigRenewals.map((o) => `${o.sub.name} (${fmt(o.amountCents)}, ${shortDate(o.date)})`).join(" · ")}
             </p>
@@ -804,29 +775,29 @@ export function AnalysisSection({ subs, active, inactive, alerts, today, setting
         )}
         {byCategory[0] && (
           <article className="rounded-[26px] bg-[var(--surface)] p-4 shadow-sm">
-            <h3 className="font-bold">Tu mayor categoría es {byCategory[0].label}</h3>
-            <p className="mt-1 text-sm text-[var(--dim)]">{fmt(Math.round(byCategory[0].cents))}/mes entre {byCategory[0].count} {byCategory[0].count === 1 ? "servicio" : "servicios"}.</p>
+            <h3 className="font-bold">{t("Tu mayor categoría es")} {categoryLabel(byCategory[0].label)}</h3>
+            <p className="mt-1 text-sm text-[var(--dim)]">{fmt(Math.round(byCategory[0].cents))}{t("/mes entre")} {byCategory[0].count} {byCategory[0].count === 1 ? t("servicio") : t("servicios")}.</p>
           </article>
         )}
         {shared.length > 0 && (
           <article className="rounded-[26px] bg-[var(--surface)] p-4 shadow-sm">
-            <h3 className="font-bold">Compartes {shared.length} {shared.length === 1 ? "servicio" : "servicios"}</h3>
+            <h3 className="font-bold">{t("Compartes")} {shared.length} {shared.length === 1 ? t("servicio") : t("servicios")}</h3>
             <ul className="mt-1 space-y-1 text-sm text-[var(--dim)]">
               {shared.map((s) => (
                 <li key={s.id}>
-                  {s.name}: total {fmt(s.amountCents)}, tu parte {fmt(personalAmount(s))}
-                  {s.payerName ? ` · paga ${s.payerName}` : ""}
-                  {s.splitCount > 1 ? ` · entre los demás, ${fmt(Math.round((s.amountCents - personalAmount(s)) / (s.splitCount - 1)))} cada uno` : ""}
+                  {s.name}{t(": total")} {fmt(s.amountCents)}{t(", tu parte")} {fmt(personalAmount(s))}
+                  {s.payerName ? t(" · paga {0}", s.payerName) : ""}
+                  {s.splitCount > 1 ? t(" · entre los demás, {0} cada uno", fmt(Math.round((s.amountCents - personalAmount(s)) / (s.splitCount - 1)))) : ""}
                 </li>
               ))}
             </ul>
-            <p className="mt-1 text-xs text-[var(--dim)]">Los totales de la app cuentan solo tu parte.</p>
+            <p className="mt-1 text-xs text-[var(--dim)]">{t("Los totales de la app cuentan solo tu parte.")}</p>
           </article>
         )}
         {inactive.length > 0 && (
           <article className="rounded-[26px] bg-[#30d158]/12 p-4">
-            <h3 className="font-bold">Ya estás ahorrando {fmt(Math.round(pausedSaving))}/mes</h3>
-            <p className="mt-1 text-sm text-[var(--dim)]">Entre pausadas y canceladas: {inactive.map((s) => s.name).join(", ")}.</p>
+            <h3 className="font-bold">{t("Ya estás ahorrando")} {fmt(Math.round(pausedSaving))}{t("/mes")}</h3>
+            <p className="mt-1 text-sm text-[var(--dim)]">{t("Entre pausadas y canceladas:")} {inactive.map((s) => s.name).join(", ")}.</p>
           </article>
         )}
       </section>
