@@ -31,7 +31,7 @@ export function icsEvent(sub: Sub, today: Date, reminderDaysOverride?: number): 
     `DTEND;VALUE=DATE:${icsStamp(nextDay)}`,
     ...(rrule ? [rrule] : []),
     `SUMMARY:${icsEscape(title)}`,
-    `DESCRIPTION:${icsEscape(isTrial ? "Cancélala antes si no quieres que te cobren." : "Cobro de suscripción registrado en tu calendario de suscripciones. Se repite solo; si cambias el día o el importe, vuelve a exportarlo.")}`,
+    `DESCRIPTION:${icsEscape(isTrial ? "Cancélala antes si no quieres que te cobren." : "Cobro de suscripción registrado en SubCalendar. Se repite solo; si cambias el día o el importe, vuelve a exportarlo.")}`,
     "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsEscape(title)}`,
     alarmDays === 0 ? "TRIGGER:-PT9H" : `TRIGGER:-P${alarmDays}D`,
     "END:VALARM", "END:VEVENT",
@@ -40,7 +40,7 @@ export function icsEvent(sub: Sub, today: Date, reminderDaysOverride?: number): 
 }
 export function downloadIcs(filename: string, events: string[][]) {
   const lines = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Calendario de suscripciones//ES",
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SubCalendar//ES",
     ...events.flat(), "END:VCALENDAR",
   ];
   const url = URL.createObjectURL(new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" }));

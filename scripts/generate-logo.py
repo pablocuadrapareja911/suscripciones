@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera el logo de Calendario de suscripciones en todos sus tamanos.
+"""Genera el logo de SubCalendar en todos sus tamanos.
 
 Diseno: hoja de calendario blanca con anillas metalicas (como el
 calendario de la app) sobre degradado azul -> indigo (el azul de la

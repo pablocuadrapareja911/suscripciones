@@ -69,7 +69,7 @@ export function shareSummaryText(
   for (const [name, cents] of balance.iOwe) {
     lines.push(`Este mes le debo ${fmt(Math.round(cents))} a ${name}.`);
   }
-  lines.push("", "Resumen de mi Calendario de suscripciones.");
+  lines.push("", "Resumen de mi SubCalendar.");
   return lines.join("\n");
 }
 
@@ -183,7 +183,7 @@ function downloadSummaryImage(
   }
   g.fillStyle = "rgba(255,255,255,0.45)";
   g.font = font(500, 30);
-  g.fillText("Resumen de mi Calendario de suscripciones", 72, H - 64);
+  g.fillText("Resumen de mi SubCalendar", 72, H - 64);
 
   const url = canvas.toDataURL("image/png");
   const a = document.createElement("a");

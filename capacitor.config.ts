@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "com.suscripciones.app",
-  appName: "Suscripciones",
+  appName: "SubCalendar",
   webDir: "www",
   plugins: {
     // Actualización automática del contenido web (OTA), modo manual:

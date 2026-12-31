@@ -1,4 +1,4 @@
-// Cliente del servidor propio de «Calendario de suscripciones».
+// Cliente del servidor propio de SubCalendar.
 //
 // Antes esto era el cliente de acciones de Muse (@hatch/space-sdk).
 // Ahora es un fetch normal: POST {action, args} a SERVER_URL, con el

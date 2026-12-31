@@ -647,7 +647,7 @@ export function AuthScreen() {
           <div className="relative">
             <img src="./icons/icon-192.png" alt="" width={64} height={64}
               className="mb-4 rounded-[18px] shadow-lg" draggable={false} />
-            <h1 className="text-3xl font-extrabold tracking-tight">Calendario de suscripciones</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight">SubCalendar</h1>
             <p className="mt-2 text-sm leading-relaxed text-white/65">
               Tus cobros en un calendario: qué te cobran, qué día y cuánto te queda por pagar.
             </p>
@@ -1267,9 +1267,9 @@ export function AccountSection({ onFlash }: { onFlash: (msg: string) => void }) 
     const expiry = inviteExpiresAt
       ? `\nVale hasta el ${new Date(inviteExpiresAt).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}.`
       : "";
-    const text = `Únete a mi hogar en Calendario de suscripciones con este código: ${inviteCode}\n${inviteLink}${expiry}`;
+    const text = `Únete a mi hogar en SubCalendar con este código: ${inviteCode}\n${inviteLink}${expiry}`;
     if (navigator.share) {
-      try { await navigator.share({ title: "Calendario de suscripciones", text }); return; }
+      try { await navigator.share({ title: "SubCalendar", text }); return; }
       catch { /* si cancela, ofrecemos copiar */ }
     }
     onFlash(await copyText(text) ? "Invitación copiada: pégala donde quieras" : "No se ha podido copiar");

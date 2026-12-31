@@ -1,4 +1,4 @@
-// Calendario de suscripciones: pantalla principal y navegación.
+// SubCalendar: pantalla principal y navegación.
 // El resto vive en módulos: types, catalog, lib (motor), alerts, csv, ui
 // y sections/ (Análisis, Gestionar y las fichas).
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
@@ -649,7 +649,7 @@ export function App() {
                   aria-label="Ver todas tus suscripciones">
                   <Icon path="M4 7h16M4 12h16M4 17h10" size={19} />
                 </button>
-                <h1 className="text-center text-lg font-extrabold tracking-tight">Suscripciones</h1>
+                <h1 className="text-center text-lg font-extrabold tracking-tight">SubCalendar</h1>
                 <span className="flex items-center gap-2">
                   <button type="button" onClick={() => setRemindersOpen(true)}
                     className="spring relative flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-sm"

@@ -1,15 +1,28 @@
-# Calendario de suscripciones — app y web
+# SubCalendar — app y web
 
-La app de Pablo para ver sus suscripciones y próximos cobros en un
+SubCalendar es la app de Pablo para ver sus suscripciones y próximos cobros en un
 calendario, como app Android y como web, **siempre la misma versión**
 (patrón Home Stuff): un solo código React se compila a `www/` y esa
 misma `www/` va dentro de la APK y a la web de GitHub Pages. En el
 iPhone se usa la web añadida a la pantalla de inicio.
 
 - **Cliente** (esta carpeta): React + Tailwind, compilado con Bun.
-  Viene del artefacto de Muse «Calendario de suscripciones», ya sin
+  Viene del artefacto de Muse «Calendario de suscripciones» (nombre anterior de SubCalendar), ya sin
   el SDK de Muse: habla con el servidor propio por
   `POST {action, args}` a `https://suscripciones-server.onrender.com/actions`.
+- **Nombre**: SubCalendar desde la 1.0.12 (antes «Calendario de
+  suscripciones»). Los repos, la URL de la web
+  (`github.io/suscripciones`), el servidor y el OTA se quedan como
+  están a propósito, para que la actualización llegue sola sin
+  reinstalar nada.
+- **Assets viejos**: la www/ de GitHub acumula assets de versiones
+  anteriores; `scripts/make-ota.mjs` los poda del paquete OTA
+  (solo entran los referenciados) y `scripts/prune-www.mjs` hace
+  lo mismo en disco. Ojo: la app de Muse en GitHub no tiene
+  permiso de workflows, así que `.github/workflows/build-apk.yml`
+  no se puede subir desde aquí (403) hasta que Pablo le dé ese
+  permiso; por eso el título de la Release 1.0.12 aún dice
+  «Suscripciones» aunque la app ya es SubCalendar.
 - **Servidor**: carpeta hermana `../server/` (Bun en Render, gratis).
   Cuentas, hogar compartido, suscripciones, enlace ICS y avisos.
 - **Cuentas**: entrar, crear cuenta (nombre, correo, contraseña y

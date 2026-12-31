@@ -82,9 +82,52 @@ const walk = async (dir) => {
   }
 };
 await walk(WWW_DIR);
-const names = files
+let names = files
   .map((p) => relative(WWW_DIR, p).split(sep).join("/"))
   .sort();
+// Poda de assets viejos: la www/ commiteada en GitHub acumula los
+// assets con hash de versiones anteriores (el snapshot que sube el
+// código no borra) y sin esto viajaban dentro del paquete OTA (la
+// 1.0.11 llevaba 41 assets, solo 4 actuales, 2,24 MB). En el zip
+// solo entran los assets que la versión actual referencia: los que
+// nombra index.html y, en cadena, los que nombran los JS/CSS
+// conservados (los chunks web-*.js se referencian desde el JS
+// principal). El resto de www/ (iconos, manifiesto) entra tal cual.
+{
+  const assetNames = names
+    .filter((n) => n.startsWith("assets/"))
+    .map((n) => n.slice("assets/".length));
+  const kept = new Set();
+  let frontier = [await readFile(join(WWW_DIR, "index.html"), "utf8")];
+  while (frontier.length > 0) {
+    const texts = frontier;
+    frontier = [];
+    for (const name of assetNames) {
+      if (kept.has(name)) continue;
+      if (texts.some((text) => text.includes(name))) {
+        kept.add(name);
+        if (/\.(js|css|html)$/.test(name)) {
+          frontier.push(await readFile(join(WWW_DIR, "assets", name), "utf8"));
+        }
+      }
+    }
+  }
+  if (assetNames.length > 0 && kept.size === 0) {
+    throw new Error(
+      "make-ota: index.html no referencia ningún asset; no se empaqueta a ciegas.",
+    );
+  }
+  const before = names.length;
+  names = names.filter(
+    (n) => !n.startsWith("assets/") || kept.has(n.slice("assets/".length)),
+  );
+  if (names.length < before) {
+    console.log(
+      `make-ota: podados ${before - names.length} assets viejos del paquete ` +
+        `(${kept.size} actuales conservados).`,
+    );
+  }
+}
 if (!names.includes("index.html")) {
   throw new Error("make-ota: www/ sin index.html en la raíz; no es un paquete válido.");
 }

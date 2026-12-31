@@ -1,8 +1,8 @@
 {
   "name": "suscripciones",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "private": true,
-  "description": "Calendario de suscripciones: app Android y web al unísono (misma www/), patrón Home Stuff.",
+  "description": "SubCalendar: app Android y web al unísono (misma www/), patrón Home Stuff.",
   "type": "module",
   "packageManager": "bun@1.4.4",
   "scripts": {
